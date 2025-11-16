@@ -1,0 +1,133 @@
+\cleardoubleoddpage
+
+\chapter{Overview}
+\label{sec:overview}
+This chapter introduces the reader to the project itself.
+First, we describe the autopilot configuration in more detail and explain the data formats used for it.
+Next, we give a high-level overview on the architecture of the autopilot.
+This includes the code structure as well as the process for loading a configuration.
+
+
+
+\section{Autopilot Profiles}
+\label{sec:overview:profile}
+The configuration of the entire autopilot does not just consist of a single user-defined state machine.
+Instead to reduce complexity, we split it up into multiple custom state machine configurations for different sailing situations.
+Furthermore, we differentiate between state machines for pre-defined modes, which the autopilot automatically detects and transitions to, and state machines for maneuvers.
+The maneuver state machines are not pre-defined and must be transitioned to manually.
+While one of them is active, the detection for the pre-defined modes is paused until they transition back to a mode state machine.
+The state machine configurations themselves encode \acsp{HSM}, because their hierarchical nature helps to handle the complexities of modeling hydrofoil sailing, as explained in \cref{sec:background:fsm:hierarchical}.
+
+The autopilot configuration also contains other definitions apart from state machines.
+For one, there can be definitions for custom-length moving averages of state machine inputs.
+These custom averages can be used as state machine inputs instead of raw sensor values, to smooth out fluctuations in the sensor data.
+Another part of the autopilot configuration defines custom input signals from the crew, which can be sent to the state machine via the Flyte Bluetooth remote.
+The signals can be used as inputs for transitions, for example, to initiate a maneuver or signal the autopilot to land the boat while foiling.
+
+All of these configuration parts are combined to from a so-called \textit{profile}.
+These profiles are first written in \acf{JSON}.
+We use \acs{JSON}, because it is a standardized and ubiquitous data-interchange format that is both easy for humans to read and write, and easy for machines to parse and generate~\cite{bib:json}.
+Despite JavaScript being in the name, it is completely language independent.
+For us, the human readability of \acs{JSON} is particularly useful, as it allows modifying profiles without needing specialized tooling.
+
+While \acs{JSON} is convenient for human readability and editability, parsing large \acs{JSON} profiles directly on the ESP32 would use to many system resources.
+We therefore use \acf{CBOR} to store and process the autopilot profiles on the ESP32.
+\acs{CBOR} is a standardized, compact binary serialization format\cite{bib:cbor2014}.
+It is based on the \acs{JSON} data model but encodes documents in a binary form.
+As a result, it is both faster to parse and significantly smaller than equivalent UTF-8 \acs{JSON}, which directly reduces memory usage and transmission time.
+
+
+
+\section{Architecture}
+\label{sec:overview:architecture}
+This section describes the software architecture of our autopilot, which will serve as an orientation during the next chapters.
+First, we dive into the code structure by introducing the different components and their responsibilities.
+Then, we explain the process with which the configuration gets transformed into a runnable state machine.
+
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\linewidth]{images/overview_architecture.pdf}
+    \caption{The coarse architecture of the autopilot and its integration into external boat software.}
+    \label{fig:structure}
+\end{figure}
+
+\subsection{Code Structure}
+\label{sec:overview:architecture:code}
+\Cref{fig:structure} roughly sketches out the structure of the autopilot in conjunction with an external system such as Flyte.
+It is grouped into two distinct domains.
+On the one hand, the \texttt{External System} domain contains everything under the control of the boat manufacturer.
+On the other hand, the \texttt{Autopilot} domain contains everything we designed and implemented.
+
+In general, we do not assume anything about the architecture of the external system.
+The diagram abstracts the entirety of the firmware for a specific boat as \texttt{External Boat Software}.
+It usually handles everything from gathering sensor data, controlling actuators, managing battery level, etc.
+Crucially, this is the only component directly interacting with hardware.
+In contrast, the autopilot can only ever interact with the hardware through the external system.
+
+The autopilot consists of three main modules.
+First, the \texttt{Config} module provides the efficient data structure for storing a profile in memory.
+As such, the other two modules both depend on this module for the data structure.
+Second, the \texttt{Loader} module provides classes for loading various parts of a \acs{CBOR} profile into the data structure.
+The end goal of the module is to produce a complete configuration.
+Third, this configuration can then be consumed by the \texttt{Runtime} module.
+This module provides the state machine algorithm that steps through the states of the configuration according to its transitions.
+
+The runtime needs to interact with the external system to get state machine inputs and announce state outputs.
+To keep the autopilot self-contained and independent of the external system, we abstract this interaction using interfaces.
+\Cref{fig:structure} shows this as \texttt{Input Manager} and \texttt{Output Manager}.
+These interfaces have to be implemented by the boat manufacturer in the external system and are provided to the autopilot using dependency injection.
+When the runtime needs to talk to the external system, it calls methods on these interfaces instead of directly calling into the manufacturer firmware.
+Note how this approach results in the dependency arrows only ever pointing from \texttt{External System} to \texttt{Autopilot}.
+Thus, our autopilot has no dependencies on the external system.
+As a nice bonus, this also greatly increases the testability of our autopilot.
+
+Even though the external system may decide to use the modules directly, the majority of complexity can omitted by using the \texttt{Autopilot} component.
+This component implements the facade pattern by providing a method for loading a \acs{CBOR} profile and another for ticking the loaded state machine.
+It uses the \texttt{Loader} and the \texttt{Runtime} internally to provides this combined interface.
+Additionally, it handles storing the \texttt{Config} data structure for the external system.
+Upon calling the loading method, the facade automatically initializes the runtime after the loading phase finishes.
+As a result, the external system can immediately start to run the state machine by calling the ticking method.
+
+\subsection{Profile Loading Process}
+\label{sec:overview:architecture:process}
+Going from a profile to a running autopilot takes a few steps.
+We not only need to load the profile into the configurable state machine, but also transform it into a usable representation beforehand.
+\Cref{fig:process} shows the entire process starting with a \acs{JSON} profile and ending in a runnable state machine.
+
+\begin{figure}[b]
+    \centering
+    \includegraphics[width=\linewidth]{images/overview_process.pdf}
+    \caption{Process of transforming a \acs{JSON} profile into a runnable state machine.}
+    \label{fig:process}
+\end{figure}
+
+The entire process can be split into four phases.
+The first two phases are to be done by the external system in which the autopilot is embedded.
+After that, the autopilot handles the last two phases.
+
+First, the process starts with the \acs{JSON} profile supplied by a sailor or manufacturer.
+The initial task is to validate it against the schema that we designed as part of this project.
+Validation ensures that the profile conforms syntactically and partly semantically to the structure that the autopilot expects.
+In turn, this reduces the responsibilities and complexity of the \texttt{Loader} module as tasks like syntax checking and structure enforcement are delegated.
+The profile schema specifies, for example, the available inputs and outputs for state machines or how custom averages, crew triggers and state machines are defined.
+Additionally, the structure of the nested state machines as well as the structure of states and transitions are also examples of rules given by the schema.
+
+Our schema is implemented using \acs{JSON} Schema, which is a declarative language that allows to describe and validate constraints of \acs{JSON} documents~\cite{bib:jsonschema2025}.
+In practice, it enables you to enforce a consistent format and set precise expectations for \acs{JSON} data.
+A \acs{JSON} schema can specify data types, minimum and maximum values, regular-expression patterns for strings or property keys, mandatory properties or array elements, nested and recursive structures, and much more.
+Many validators exist to verify the correctness of \acs{JSON} data against a schema, and code editors such as Visual Studio Code have built-in support.
+This makes it easy to see where a profile is malformed as you are writing it.
+
+Second, the external system must convert the profile from \acs{JSON} to \acs{CBOR}.
+Because both data formats have the same data model, this can be done easily and without changing the structure.
+As a result, the \acs{API} of the autopilot expects the resulting \acs{CBOR} profile as input.
+
+Third, the \acs{CBOR} profile is now being further processed by the autopilot.
+The goal of this phase is to load the profile data into a compact data structure that resides in \acs{RAM}.
+As already mentioned in \cref{sec:overview:architecture:code}, the \texttt{Loader} module is responsible for this.
+During loading its two main objectives are resolving the transition targets between states and flattening the hierarchy of state machines into a single \acs{FSM}.
+This phase is the most complex one in the entire process.
+
+Fourth, the resulting in-memory configuration is given to the \texttt{Runtime} module.
+It does not technically transform the configuration further, but instead uses it directly to execute the encoded state machines.
+This means that the runtime, when initialized with a configuration, becomes a ready-to-run, pre-configured state machine.

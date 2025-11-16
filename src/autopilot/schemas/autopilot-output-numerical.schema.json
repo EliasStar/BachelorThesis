@@ -1,0 +1,15 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://flyte.cat/schemas/output",
+    "title": "Flyte Autopilot Output",
+    "description": "Defines an output which the Flyte autopilot can set.",
+
+    "type": "string",
+    "enum": [
+        "foil_rake_windward",
+        "foil_rake_leeward",
+
+        "rudder_rake_windward",
+        "rudder_rake_leeward"
+    ]
+}

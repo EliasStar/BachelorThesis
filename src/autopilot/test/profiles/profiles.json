@@ -1,0 +1,179 @@
+{
+    "minimal": {
+        "modes": {
+            "standby": {
+                "@init": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 0 },
+                        { "output": "foil_rake_leeward", "value": 0 }
+                    ]
+                }
+            },
+            "upwind": {
+                "@init": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 1 },
+                        { "output": "foil_rake_leeward", "value": 1 }
+                    ]
+                }
+            },
+            "downwind": {
+                "@init": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": -1 },
+                        { "output": "foil_rake_leeward", "value": -1 }
+                    ]
+                }
+            }
+        }
+    },
+
+    "maneuvers": {
+        "modes": {
+            "standby": {
+                "@init": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 0 },
+                        { "output": "foil_rake_leeward", "value": 0 }
+                    ]
+                }
+            },
+            "upwind": {
+                "@init": {
+                    "transitions": [
+                        { "to": "@maneuvers/test_upwind", "when": { "input": "boat_speed", "greater_equals": 5 } }
+                    ],
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 1 },
+                        { "output": "foil_rake_leeward", "value": 1 }
+                    ]
+                }
+            },
+            "downwind": {
+                "@init": {
+                    "transitions": [
+                        { "to": "@maneuvers/test_downwind", "when": { "input": "boat_speed", "greater_equals": 5 } }
+                    ],
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": -1 },
+                        { "output": "foil_rake_leeward", "value": -1 }
+                    ]
+                }
+            },
+            "maneuvers": {
+                "test_upwind": {
+                    "states": {
+                        "@init": {
+                            "transitions": [
+                                { "to": "@auto", "when": { "input": "boat_speed", "less_than": 5 } }
+                            ],
+                            "outputs": [
+                                { "output": "foil_rake_windward", "value": 5 },
+                                { "output": "foil_rake_leeward", "value": 5 }
+                            ]
+                        }
+                    }
+                },
+                "test_downwind": {
+                    "states": {
+                        "@init": {
+                            "transitions": [
+                                { "to": "@auto", "when": { "input": "boat_speed", "less_than": 5 } }
+                            ],
+                            "outputs": [
+                                { "output": "foil_rake_windward", "value": -5 },
+                                { "output": "foil_rake_leeward", "value": -5 }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    },
+
+    "averages": {
+        "averages": {
+            "upwind_avg": { "input": "boat_speed", "length": 10 },
+            "downwind_avg": { "input": "boat_speed", "length": 10 }
+        },
+        "modes": {
+            "standby": {
+                "@init": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 0 },
+                        { "output": "foil_rake_leeward", "value": 0 }
+                    ]
+                }
+            },
+            "upwind": {
+                "@init": {
+                    "transitions": [
+                        { "to": "s1", "when": { "input": "upwind_avg", "greater_equals": 5 } }
+                    ]
+                },
+                "s1": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 1 },
+                        { "output": "foil_rake_leeward", "value": 1 }
+                    ]
+                }
+            },
+            "downwind": {
+                "@init": {
+                    "transitions": [
+                        { "to": "s1", "when": { "input": "downwind_avg", "greater_equals": 5 } }
+                    ]
+                },
+                "s1": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": -1 },
+                        { "output": "foil_rake_leeward", "value": -1 }
+                    ]
+                }
+            }
+        }
+    },
+
+    "crew_triggers": {
+        "crew_triggers": [
+            "test_upwind",
+            "test_downwind"
+        ],
+        "modes": {
+            "standby": {
+                "@init": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 0 },
+                        { "output": "foil_rake_leeward", "value": 0 }
+                    ]
+                }
+            },
+            "upwind": {
+                "@init": {
+                    "transitions": [
+                        { "to": "s1", "when": { "input": "crew_trigger", "is": "test_upwind" } }
+                    ]
+                },
+                "s1": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 1 },
+                        { "output": "foil_rake_leeward", "value": 1 }
+                    ]
+                }
+            },
+            "downwind": {
+                "@init": {
+                    "transitions": [
+                        { "to": "s1", "when": { "input": "crew_trigger", "is": "test_downwind" } }
+                    ]
+                },
+                "s1": {
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": -1 },
+                        { "output": "foil_rake_leeward", "value": -1 }
+                    ]
+                }
+            }
+        }
+    }
+}

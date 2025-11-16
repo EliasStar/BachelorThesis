@@ -1,0 +1,83 @@
+\cleardoubleoddpage
+
+\chapter{Related Work}
+\label{sec:related-work}
+Autonomous control of sailboats has been studied from several perspectives.
+Much of the literature on this topic revolves around course-holding and endurance on long missions.
+These papers are centered around non-hydrofoiling boats, where the autopilot's role is to maintain a heading or adjust the sails for efficiency.
+However, more recently, there has been an uptick in papers studying competitive sailing optimization, particularly on foiling catamarans.
+Many of them emphasize finding optimal trim values through VPPs, and creating optimal sets of outputs as a guideline for sailors.
+Additionally, we found many works using state machines in some capacity for autonomous vehicles.
+
+For our research, we used keywords such as controllers for sailboats, sailboat autopilots, autonomous sailboats, and state machines for autonomous vehicles or boats.
+We mainly focused on sailboats rather than boats in general, since navigating with a sailboat is different from non-wind driven boats and ships due to the importance of the wind and course.
+Some of the papers were pointed out to us in advance by Flyte, specifically those pertaining to the America's Cup.
+Therefore, we found some of our sources in the reference lists of these works.
+
+\section{Fuzzy and Full State Feedback Controllers}
+\label{sec:related-work:heading-control}
+Heading control is a common application of autonomous sailing.
+\textcite{bib:santos2016design} created an autopilot system to navigate a sailboat to a geographical waypoint, using a proportional-integral-derivative (PID) controller.
+Similar to our work, they used a microcontroller to read sensor data and control actuators, namely the rudder and sail.
+However, their system was designed for a non-hydrofoiling boat, and focused on maintaining a heading rather than optimizing performance.
+\textcite{bib:xie2024study} also developed a fuzzy PID rudder controller.
+These systems are also very performant, but are designed for non-hydrofoiling boats and serve a different purpose to ours.
+
+One paper that did study foiling boats was by \textcite{bib:ren2004fuzzy}, who developed a fuzzy gain scheduling controller for attitude control.
+Unlike the previous work, their goal was to control heave and pitch, which is much more relevant to our field.
+
+With the introduction of controllers in the America's Cup, automatic control has been explored further.
+\textcite{bib:bencatel2021fsf} developed a full state feedback (FSF) controller for the AC45 catamaran.
+This controller was designed to automatically calculate the foil and rudder rakes in real time, and was optimized for stabilizing ride height and pitch without slowing down the boat.
+It used linear-quadratic integral control with state estimation via a Kalman filter.
+This model was demonstrated to have achieved performance comparable to that of expert sailors.
+
+The controller by \textcite{bib:bencatel2021fsf} continuously computes rakes optimized for stability and pitch in real time.
+By doing so, they achieve very high accuracy but offer little room for user control.
+Our approach, by contrast, produces outputs determined by sailor-defined configurations rather than continuous optimization.
+It also remains computationally lightweight after the profile has been loaded.
+In effect, our system favors accessibility and configurability at the cost of accuracy and automatic optimization.
+
+
+
+\section{Velocity Prediction Programs}
+\label{sec:related-work:vpp}
+Many papers explore VPPs as a way to find optimal trim values for specific sets of conditions.
+Modern VPPs with at least 6DOF are highly accurate.
+For example, \textcite{bib:graf2020vpp} applied a dedicated VPP to the NACRA 17 foiling catamaran, combining flow simulations, wind tunnel data, and constraint optimization to identify foil rake, rudder angle, heel, and sail trim values that maximize speed.
+\textcite{bib:kerdraon2020dvpp} took this a step further by developing a Dynamic VPP (DVPP) program, which works through simulating a boat in different scenarios in 6-DOF.
+These DVPPs can produce even more optimal results, factoring in the stability of the boat during maneuvers or water conditions.
+
+VPPs generate highly accurate trim configurations, but are not meant to produce outputs in real time due to their high computational cost.
+They are designed to guide sailors rather than directly control the boat.
+VPPs can therefore provide a strong foundation for creating autopilot profiles, primarily by aiding sailors in choosing the optimal rakes for each state.
+
+
+
+\section{Jacobian Learning}
+Machine learning appears to be an intuitive choice for maintaining stability in racing boats.
+\textcite{bib:rodriguez2022adaptive} developed optimal sailing maneuvers for the AC75 foiling yacht through Jacobian Learning and gradient-based optimization.
+These were applied in a high-fidelity simulator, and optimized to reduce VMG loss as much as possible during maneuvers such as tacking.
+While this is another offline method, similar methods could be used for Flyte to aid sailors in designing maneuver state machines.
+
+
+
+\section{State Machine Based Controllers}
+There is substantial and recent research into the use of state machines in autonomous vehicles.
+For example, \textcite{bib:bae2020finite} use two state machines for planning actions in a vehicle system, particularly for driving in urban environments.
+The \acsp{FSM} are completely separate, where the first is responsible for the motion, e.g. lane-keeping, or turning right.
+The second \acs{FSM} expresses controls, such as accelerating or emergency braking.
+
+\textcite{bib:wang2021decision} take this concept a step further and used hierarchical state machines as a decision-making framework in autonomous cars.
+They use a state machine with three layers to arrive at correct decisions for the driving behavior.
+The top level state machine determines the type of scenario the vehicle is in.
+The second level evaluates the energy efficiency of different vehicle behaviors, and the innermost level determines the optimal driving strategy.
+Simulation results showed that this implementation is effective even in complex road scenes and scenarios.
+
+Finally, \textcite{bib:klose2019simulated} combine state machines with deep reinforcement learning.
+Here, the states are adaptively generated to reflect the possible actions that can be taken in a traffic scenario.
+This restricts the action space for the agent, and ensures it can only rake reasonable actions.
+As a result, the training time for the neural network is shortened significantly.
+
+While state machines are not used for the full control of the vehicle, they are used for decision-making and taking action autonomously.
+However, they are not meant to swapped out or changed by the driver for safety reasons, therefore configurability is not a priority in these works.

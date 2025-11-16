@@ -1,0 +1,1310 @@
+\cleardoubleoddpage
+
+\chapter{Implementation}
+\label{sec:implementation}
+This chapter goes into detail on the implementation of the autopilot.
+The autopilot is written in C++, because of multiple reasons.
+For one, the available encapsulation capabilities are far superior compared to C.
+Another big advantage is the \acf{STL}, providing dynamically allocated containers such as lists and maps.
+Additionally, it made sense because the Flyte software is also written in C++.
+Likewise, this is also the reason we implemented the autopilot as an \acs{ESP-IDF} component.
+Although, to allow porting to other chip families than ESP32, we do not depend on the \acs{ESP-IDF} libraries and components.
+
+As already introduced in \cref{sec:overview}, the autopilot consists of three main modules.
+The \texttt{config} module provides the configuration data structure on which the \texttt{loader} and \texttt{runtime} modules depend.
+Both of the latter modules also depend on the \lst{AutopilotResult} enum.
+Most methods return a status code of this type which encodes either success as \lst{AutopilotResult::AUTOPILOT_OK} or various errors.
+Each distinct error case has an associated enum variant, so the caller knows not only that an error occurred but also which one.
+This approach is more performant than C++ exceptions, although by default these are disabled on ESP32 anyway.
+It also implicitly documents all possible errors and allows for concise and consolidated handling of each i.e. using a \lst{switch} statement.
+
+
+
+\section{Config Model}
+\label{sec:implementation:config}
+This section describes the config model in detail.
+We explain how parts of the schema get mapped to structs and enums in the code.
+In our opinion, it is necessary to understand the config data structure in detail before moving on to the loader and runtime.
+Because of that, there will be many source code listings in this section.
+In addition, we analyze to memory footprint of all data structures, to get a rough idea of memory consumption.
+We go through the data structure in a bottom up fashion starting with the inputs and outputs.
+
+\subsection{Inputs and Outputs}
+\label{sec:implementation:config:io}
+The categorical and numerical inputs as well as the numerical outputs are all realized using enum structs.
+\Cref{lst:autopilot-input-output} shows the enums \lst{AutopilotCategoricalInput} and \lst{AutopilotNumericalInput} used for the inputs, along with the \lst{AutopilotNumericalOutput} enum used for the outputs.
+Similar to the respective schemas, these enums are intended to be changed by boat manufacturer according to their boat's capabilities.
+As such, the index of each variant or order also does not matter as long as the loader and runtime are compiled with the same order.
+We chose the underlying type to be a \lst{uint8_t} (one byte) for all of them, as 256 of each type is enough.
+If for some reason a boat manufacturer needs more than that, they can simply change the underlying type without breakage.
+In general, none of our code expects a certain size for any of the data structures.
+\\
+\begin{lstlisting}[label=lst:autopilot-input-output, caption={Enums \lst{AutopilotCategoricalInput}, \lst{AutopilotNumericalInput} and \lst{AutopilotNumericalOutput} define possible inputs and outputs.}]
+enum struct AutopilotCategoricalInput : uint8_t {
+    POINT_OF_SAIL, // PointOfSail
+    HULLS_ABOVE_WATER, // HullsAboveWater
+    CREW_TRIGGER, // uint32_t
+    //...
+};
+
+enum struct AutopilotNumericalInput : uint8_t {
+    COURSE_OVER_GROUND, // degrees [0, 360)
+    SPEED_OVER_GROUND,  // meters/second
+    TRUE_WIND_ANGLE, // degrees [0, 180)
+    //...
+};
+
+enum struct AutopilotNumericalOutput : uint8_t {
+    FOIL_RAKE_WINDWARD, // degrees [-2, 4]
+    FOIL_RAKE_LEEWARD,  // degrees [-2, 4]
+    RUDDER_RAKE_WINDWARD, // degrees [-6, 6]
+    RUDDER_RAKE_LEEWARD,  // degrees [-6, 6]
+};
+\end{lstlisting}
+
+\subsection{Data Values}
+\label{sec:implementation:config:values}
+The data from inputs and outputs is always represented in a canonical way.
+Each categorical input has an associated enum defining the possible values it can take on.
+These enums always have an underlying unsigned integer type that is strictly smaller or equal to \lst{uint32_t}.
+An example of such an enum can be seen in \cref{lst:point-of-sail} for \lst{AutopilotCategoricalInput::POINT_OF_SAIL}.
+As such, arbitrary categorical values are always stored using a raw \lst{uint32_t} and the semantic meaning is derived from an associated input.
+
+\begin{lstlisting}[float=t, label=lst:point-of-sail, caption=\lst{PointOfSail} enum defines possible values the data of \lst{AutopilotCategoricalInput::POINT_OF_SAIL} can have.]
+enum struct PointOfSail : uint8_t
+    UNKNOWN,
+    UPWIND,
+    DOWNWIND
+};
+\end{lstlisting}
+
+Numerical values on the other hand are always stored using \lst{float}.
+Similar to categorical values, their unit is derived from an associated numerical input or output.
+In general, we always use uniform metric units, for example, meters per second for \lst{AutopilotNumericalInput::SPEED_OVER_GROUND} or degrees for \lst{AutopilotNumericalInput::COURSE_OVER_GROUND}.
+
+\subsection{Conditions}
+\label{sec:implementation:config:condition}
+We use a recursive data structure to store arbitrarily nested conditions.
+\Cref{lst:condition-definition} shows that every condition is represented by a \lst{ConditionDefinition} struct.
+We can also see that, each \lst{ConditionDefinition} has a \lst{ConditionType} and some associated data that can be of four different data types.
+\\
+\begin{lstlisting}[label=lst:condition-definition, caption=The \lst{ConditionDefinition} struct stores everything needed to evaluate a condition in the runtime.]
+struct ConditionDefinition {
+    ConditionType type;
+    variant<CategoricalConditionData, NumericalConditionData,
+            AverageConditionData,CompoundConditionData> data;
+};
+\end{lstlisting}
+
+The \lst{ConditionType} enum struct maps the different operators allowed by the schema to a \lst{uint8_t}.
+Its definition can be seen in \cref{lst:condition-type}.
+The keen-eyed reader may have noticed that there are also enum variants that do not (directly) map to an operator.
+
+For one, \lst{ConditionType::TRUE} is a condition that always evaluates to true.
+It is used by the loader when among other things, a condition is omitted in a transition definition.
+This is also the reason why this variant is explicitly set to have the underlying value zero.
+Because enum structs get default constructed to zero, it means that undefined conditions automatically evaluate to true.
+
+The other one, \lst{ConditionType::INVERSE} is also used by the loader during flattening.
+It just negates the truth value of a nested condition.
+An alternative solution to inverting a condition would be to swap the type of every (sub-)condition with its counterpart.
+For example, \lst{ConditionType::IS} becomes \lst{ConditionType::IS_NOT}, \lst{ConditionType::AND} becomes \lst{ConditionType::OR} etc. and vice versa.
+It would also require a counterpart to \lst{ConditionType::TRUE}.
+We decided against this approach because it would have made the flattening algorithm even more complex.
+
+Additionally, there is no type for the \texttt{between} operator.
+This is because it can be deconstructed into the compound condition \enquote{greater equals lower bound and less than upper bound}.
+\\
+\begin{lstlisting}[label=lst:condition-type, caption=The \lst{ConditionType} enum maps the different operands used in conditions.]
+enum struct ConditionType : uint8_t {
+    TRUE = 0, // default value
+    IS, IS_NOT,
+    LESS_THAN, GREATER_EQUALS,
+    OR, AND,
+    INVERSE,
+};
+\end{lstlisting}
+
+The data associated with a \lst{ConditionDefinition} is different depending on the type of condition.
+First, for \lst{ConditionType::TRUE} accessing the data value is undefined behavior as it has no data associated.
+Next, types associated with categorical values use \lst{CategoricalConditionData}.
+Then, types associated with numerical values use either \lst{NumericalConditionData} or \lst{AverageConditionData} depending on whether an input or an average is used.
+Finally, any type that needs further conditions as operands (i.e., \lst{ConditionType::AND}, \lst{ConditionType::OR}, \lst{ConditionType::INVERSE}) uses \lst{CompoundConditionData}.
+The structs for the different types of data can be seen in \cref{lst:condition-data}.
+\\
+\begin{lstlisting}[label=lst:condition-data, caption=Four structs used for storing the data associated with the different condition types.]
+struct CategoricalConditionData {
+    AutopilotCategoricalInput input;
+    uint32_t value;
+};
+
+struct NumericalConditionData {
+    AutopilotNumericalInput input;
+    float value;
+};
+
+struct AverageConditionData {
+    AverageId average;
+    float value;
+};
+
+struct CompoundConditionData {
+    vector<ConditionDefinition> operands;
+};
+\end{lstlisting}
+
+\lst{CompoundConditionData} is the recursive part in our data structure, while all other types of data are recursion anchors.
+It is also the reason why we use \lst{std::variant} as opposed to a normal C-style \lst{union}.
+\lst{CompoundConditionData} contains dynamically allocated data in the form of \lst{std::vector} elements.
+We would need to handle creating and deleting the \lst{std::vector} manually if we switch the condition data to avoid a memory leak.
+Instead, \lst{std::variant} handles this automatically behind the scenes.
+
+Before we continue with the next data structure, we calculate the memory requirement of a single condition instance.
+\lst{ConditionType} uses one byte.
+The \lst{std::variant} usually consists of one \lst{size_t} (four bytes on ESP32) for discriminating between the variants.
+Additionally, the largest variant needs to fit, which is \lst{CompoundConditionData} in our case.
+A \lst{std::vector} is usually implemented using three pointers, so three times four bytes.
+The other variants are each only five bytes.
+In total, this makes one \lst{ConditionDefinition} instance take up is 17 bytes.
+
+\subsection{State Machines}
+\label{sec:implementation:config:fsm}
+Instead of storing our state machines in a graph structure we opted for a flat structure.
+To elaborate, one could view states as nodes in a graph connected by edges representing the transitions.
+In contrast, our approach is to store the state and transitions in two separate \lst{std::vector}, as can be seen in \cref{lst:state-machine-definition}.
+\\
+\begin{lstlisting}[label=lst:state-machine-definition, caption=The \lst{StateMachineDefinition} struct defines a configurable state machine.]
+struct StateMachineDefinition {
+    vector<StateDefinition> states;
+    vector<TransitionDefinition> transitions;
+};
+\end{lstlisting}
+
+This has three advantages.
+First, it tremendously simplifies memory management.
+If we used a graph data structure, we would need to ensure that states and transitions are properly deleted whenever they have no more pointers to them.
+Furthermore, when deleting the entire graph we would need to take great care not to free a state or transition twice.
+These are just two examples of complexities that we do not encounter with the \enquote{flat} approach.
+
+Second, it makes the loading process easier to implement.
+We can also implement trivial optimizations such as reusing some transitions.
+This would not be possible if transitions would be stored in the states directly.
+
+Last, it has superior performance and access characteristics.
+Because the states and transitions are stored in a continuous block of memory, there is less memory fragmentation.
+This reduces the workload on the memory allocator and improves cache locality.
+We also enjoy the ability to look up any state or transition by index in constant time.
+
+For indexing into these lists we defined ID types.
+\Cref{lst:id-definitions} shows \lst{TransitionId} and \lst{StateId} corresponding to \lst{TransitionDefinition} and \lst{StateDefinition} respectively.
+Additionally, there is a \lst{StateMachineId} for indexing the different state machines used for the modes and maneuvers.
+However, unlike the other two, the \lst{StateMachineId} is not a direct index into one \lst{std::vector}.
+Instead, ID zero is used to point to the predefined modes (i.e., \texttt{standby}, \texttt{upwind}, \texttt{downwind}) and maneuvers are indexed starting from ID 1.
+This is because the autopilot automatically detects which mode it has to use.
+All ID types are four bytes big because \lst{vector::size_type} is usually the size of one pointer.
+\\
+\begin{lstlisting}[label=lst:id-definitions, caption=The IDs for indexing into the lists which hold the definitions.]
+using TransitionId = vector<TransitionDefinition>::size_type;
+using StateId = vector<StateDefinition>::size_type;
+using StateMachineId = vector<StateMachineDefinition>::size_type;
+\end{lstlisting}
+
+Finally, we can look at \lst{StateDefinition} and \lst{TransitionDefinition}.
+After loading, both named and unnamed states use the same data structure, shown in \cref{lst:state-definition}.
+For each state we store its outputs and the IDs of outgoing transitions to other states.
+As for size, \lst{std::vector} is 12 bytes and \lst{std::unordered_map} is 28 bytes on an ESP32.
+So in total one \lst{StateDefinition} takes up 40 bytes of memory.
+\\
+\begin{lstlisting}[label=lst:state-definition, caption=The \lst{StateDefinition} struct defines a state in a state machine.]
+struct StateDefinition {
+    vector<TransitionId> transitions;
+    unordered_map<AutopilotNumericalOutput, float> outputs;
+};
+\end{lstlisting}
+
+\Cref{lst:transition-definition} shows the implementation of \lst{TransitionDefinition}.
+All transitions have a \lst{ConditionDefinition} associated with them.
+Depending on target of the transition we discriminate between two types.
+Normally transitions target states within the same state machine.
+In that case, we set the \lst{external} flag to \lst{false} and store the target ID in \lst{target}.
+If instead the transition points to a maneuver, \lst{external} is set to true and \lst{target_external} is set to the ID of the maneuver state machine.
+We already calculated the size of \lst{ConditionDefinition} in \cref{sec:implementation:config:condition} to be 17 bytes.
+Adding one byte for the flag and four bytes for the \lst{union} of IDs we get 22 bytes for one transition.
+
+\begin{lstlisting}[float=t, label=lst:transition-definition, caption=The \lst{TransitionDefinition} struct defines a transition between states.]
+struct TransitionDefinition {
+    ConditionDefinition condition;
+    bool external;
+    union {
+        StateId target;
+        StateMachineId target_external;
+    };
+};
+\end{lstlisting}
+
+\vspace{4\baselineskip}
+
+\subsection{Autopilot Configuration}
+\label{sec:implementation:config:autopilot}
+The top-level struct for the config model is \lst{AutopilotConfig}.
+It encodes an entire profile.
+As shown in \cref{lst:autopilot-config}, the \lst{StateMachineDefinition} of each mode is stored in a separate field.
+In contrast, the maneuvers are stored in a \lst{std::vector}.
+The reason for this is again the automatic mode switching.
+
+The \lst{AutopilotConfig} also stores a list of \lst{AverageDefinition} structs.
+We need to store these in the config struct, to support defining custom averages with arbitrary length in the profile.
+\Cref{lst:average-definition} shows the implementation of this struct and also the accompanying ID used in \lst{AverageConditionData}.
+It just saves the input and length defined in a profile.
+
+\begin{lstlisting}[float=b!, label=lst:autopilot-config, caption=The top level configuration struct \lst{AutopilotConfig}.]
+struct AutopilotConfig {
+    vector<AverageDefinition> averages;
+    StateMachineDefinition standby;
+    StateMachineDefinition upwind;
+    StateMachineDefinition downwind;
+    vector<StateMachineDefinition> maneuvers;
+};
+\end{lstlisting}
+
+
+\begin{lstlisting}[float=b!, label=lst:average-definition, caption=\lst{AverageId} and \lst{AverageDefinition} structs used to store custom averages.]
+using AverageId = vector<AverageDefinition>::size_type;
+struct AverageDefinition {
+    AutopilotNumericalInput input;
+    float length;
+};
+\end{lstlisting}
+
+
+
+\section{Loader}
+\label{sec:implementation:loader}
+This section explains the inner workings of the \texttt{loader} module, which is responsible for parsing a profile in \acs{CBOR} format and translating it into the in-memory data structures described in \cref{sec:implementation:config}.
+The module is built upon the \texttt{tinycbor} library originally created by Intel, a compact \acs{CBOR} parser designed for embedded systems.
+The library exposes a straightforward C \acs{API} that allows linear, top-down parsing of a \acs{CBOR} stream.
+Espressif, which we mentioned in \cref{sec:background:flyte}, provides this library as a pre-packaged \acs{ESP-IDF} component.
+The overall architecture, depicted in \cref{fig:loader}, follows a hierarchical pattern.
+The main \lst{AutopilotLoader} class orchestrates the process, utilizing specialized loaders for sub-structures:~\lst{StateMachineLoader} for state machines and \lst{ConditionLoader} for conditions.
+These, in turn, rely on parsing utilities like \lst{InputOutputParser} and \lst{ValueParser} for handling string parsing.
+\\
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{images/loader_architecture.pdf}
+    \caption{Detailed class diagram of the \texttt{loader} module.}
+    \label{fig:loader}
+\end{figure}
+
+Similar to \cref{sec:implementation:config} about the config model, we take a bottom-up approach, starting with the string parsers for inputs, outputs and values.
+Then, we explain how the condition data structure is built up in \lst{ConditionLoader}.
+Next, the two parts of the \lst{StateMachineLoader} algorithm are described:
+First, loading the states and second merging the different layers of the \acs{HSM} into one.
+Last, we show how everything is combined in the \lst{AutopilotLoader} into an \lst{AutopilotConfig}.
+
+\subsection{Input and Output Parsing}
+\label{sec:implementation:loader:io}
+The \lst{InputOutputParser} class is a simple utility designed to convert string representations of inputs and outputs into their corresponding enum values.
+The header file defining the public interface can be seen in \cref{lst:input-output-parser}.
+To use this class we assign a string \lst{CborValue} to its public member and then call one of the methods to parse the expected type.
+The boolean return value indicates whether the string was the expected type.
+\\
+\begin{lstlisting}[label=lst:input-output-parser, caption=Header of \lst{InputOutputParser} shows its public interface.]
+class InputOutputParser {
+public:
+    CborValue cbor_value;
+    bool try_get_categorical_input(AutopilotCategoricalInput &input);
+    bool try_get_numerical_input(AutopilotNumericalInput &input);
+    bool try_get_numerical_output(AutopilotNumericalOutput &output);
+};
+\end{lstlisting}
+
+Internally, the class maintains maps that link strings defined in the schema (e.g., \texttt{course\_over\_ground}) to their respective enum values, in this case \lst{AutopilotNumericalInput::COURSE_OVER_GROUND}.
+This design makes it trivial to add new inputs, outputs or aliases of existing ones by simply adding new entries to these maps.
+All public methods delegate their logic to the generic \lst{try_convert} template function shown in \cref{lst:try-convert}.
+This function validates that the \lst{CborValue} is a text string, retrieves it, and performs a lookup in the provided map, thus avoiding code duplication.
+\\
+\begin{lstlisting}[label=lst:try-convert, caption=\lst{try_convert()} is used by \lst{InputOutputParser} to parse categorical and numerical inputs and numerical outputs.]
+template <typename R>
+static bool try_convert(const CborValue &value,
+                        const unordered_map<string, R> &string_to_result,
+                        R &result) {
+    string str;
+    if (!cbor_value_is_text_string(&value) ||
+        cbor_value_get_string(&value, &str) != CborNoError)
+        return false;
+
+    auto entry = string_to_result.find(str);
+    if (entry == string_to_result.end())
+        return false;
+
+    result = entry->second;
+    return true;
+}
+\end{lstlisting}
+
+\subsection{Value Parsing}
+\label{sec:implementation:loader:value}
+The \lst{ValueParser} is responsible for parsing the actual data values associated with inputs and outputs.
+Its interface, shown in \cref{lst:value-parser}, is similar to that of the \lst{InputOutputParser} described in \cref{sec:implementation:loader:io}.
+A key difference is that its methods require an additional \lst{unit} argument, which specifies the expected unit of the value being parsed.
+The values for that argument are provided by the \lst{Unit} namespace, which should act like an enum struct from a usage perspective.
+\\
+\begin{lstlisting}[label=lst:value-parser, caption=Header of \lst{ValueParser} shows its public interface.]
+using CategoricalMapping = const unordered_map<string, uint32_t>;
+using NumericalMapping = const unordered_map<string, float>;
+using CategoricalUnit = const function<CategoricalMapping &()>;
+using NumericalUnit = const function<NumericalMapping &()>;
+
+namespace Unit {
+    CategoricalMapping &POINT_OF_SAIL();
+    CategoricalMapping &BOAT_SIDE();
+    CategoricalMapping &HULLS_ABOVE_WATER();
+    NumericalMapping &SECOND();
+    NumericalMapping &METER();
+    NumericalMapping &DEGREE();
+    NumericalMapping &METER_PER_SECOND();
+}
+
+class ValueParser{
+public:
+    CborValue cbor_value;
+    bool try_get_categorical_value(CategoricalUnit &unit, uint32_t &value);
+    bool try_get_numerical_value(NumericalUnit &unit, float &value);
+};
+\end{lstlisting}
+
+The units themselves are implemented as functions that return a reference to a static map as shown in \cref{lst:units}.
+On the one hand, for categorical values, these maps link strings to their corresponding integer representation, as seen for \lst{Unit::HULLS_ABOVE_WATER()}.
+On the other hand, for numerical values, the maps link unit strings (e.g., \texttt{"rad"}) to a conversion factor for the base metric unit, in this case degrees.
+This pattern is deliberate, as it serves as a work-around for a ESP32 limitation.
+The floating-point coprocessor used by the ESP32 to handle the \lst{float} type is unavailable during global static initialization.
+It is however guaranteed to be initialized before the main function of the firmware is called.
+By defining the maps as static variables inside functions, we ensure they are initialized on their first use, by which time the main function has started, and the coprocessor is active.
+
+\begin{lstlisting}[float=t, label=lst:units, caption=Examples for implementation of \lst{CategoricalUnit} and \lst{NumericalUnit}.]
+CategoricalMapping &HULLS_ABOVE_WATER() {
+    static CategoricalMapping mapping = {
+        {"h0", static_cast<uint8_t>(HullsAboveWater::H0)},
+        {"0", static_cast<uint8_t>(HullsAboveWater::H0)},
+        {"h1", static_cast<uint8_t>(HullsAboveWater::H1)},
+        {"1", static_cast<uint8_t>(HullsAboveWater::H1)},
+        {"h2", static_cast<uint8_t>(HullsAboveWater::H2)},
+        {"2", static_cast<uint8_t>(HullsAboveWater::H2)}};
+    return mapping;
+}
+
+NumericalMapping &DEGREE() {
+    static NumericalMapping mapping = {
+        {"deg", 1},
+        {"degree", 1},
+        {"degrees", 1},
+        {"rad", 180 / M_PI},
+        {"radian", 180 / M_PI},
+        {"radians", 180 / M_PI}};
+    return mapping;
+}
+\end{lstlisting}
+
+The implementation of the two public methods is similar to the \lst{try_convert()} function mentioned in \cref{sec:implementation:loader:io}.
+In essence, we extract (parts of) the string and look it up in the map provided through the unit.
+In the case of \lst{ValueParser::try_get_categorical_value()}, shown in \cref{lst:categorical-value}, the result of the lookup is simply assigned to the result reference and the method returns.
+The numerical value parsing is more complex.
+First, it must handle not only strings containing both number and unit, but also raw numbers and structured values, as explained in \cref{sec:schema-design:implementation:values}.
+Second, if there is a unit, it needs to multiply the value with the conversion factor from the map lookup to arrive at the canonical base unit.
+\\
+\begin{lstlisting}[label=lst:categorical-value, caption=\lst{ValueParser::try_get_categorical_value()} converts a string to an enum value using the \lst{CategoricalUnit}.]
+bool ValueParser::try_get_categorical_value(
+    CategoricalUnit &unit, uint32_t &value) {
+    string str;
+    if (!cbor_value_is_text_string(&this->cbor_value) ||
+        cbor_value_get_string_lower(&this->cbor_value, &str) != CborNoError)
+        return false;
+
+    auto mapping = unit();
+    auto result = mapping.find(str);
+    if (result == mapping.end())
+        return false;
+
+    value = result->second;
+    return true;
+}
+\end{lstlisting}
+
+\subsection{Condition Loading}
+\label{sec:implementation:loader:condition}
+The \lst{ConditionLoader} is responsible for parsing arbitrarily complex condition definitions from the profile.
+Its interface is shown in \cref{fig:condition-loader}.
+The constructor requires a map of available averages and a list of crew trigger names, which are needed to correctly parse conditions that reference them.
+The main entry point is the \lst{ConditionLoader::load_condition()} method.
+\\
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{images/condition_loader.pdf}
+    \caption{Class diagram of the \lst{ConditionLoader}.}
+    \label{fig:condition-loader}
+\end{figure}
+
+The loading process begins by determining the \lst{ConditionType}.
+If the input is an array, it is implicitly a conjunctive condition.
+Otherwise, the loader inspects the keys of the \acs{CBOR} map to identify the operator (e.g., \texttt{is} or \texttt{between}).
+Based on the operator, it calls a corresponding private method to load the associated data.
+Again, internal maps are used to associate inputs with their corresponding required units.
+This ensures that only the matching unit is allowed, when we parse the operand value.
+For example, comparing \texttt{windward} side to \texttt{port} is valid, whereas comparing \texttt{heading} to \texttt{5kn} would not make sense.
+
+The loading methods for categorical and numerical conditions function similarly.
+They each parse the input, determine its required unit through the maps, and use the \lst{ValueParser} to obtain the value.
+However, they each also handle special cases.
+For categorical conditions involving a crew trigger, the value is computed from the index of the trigger's name in the list provided to the constructor, as opposed to using the \lst{ValueParser}.
+For numerical conditions the special case is averages.
+Instead of creating a \lst{NumericalConditionData} struct, the loader creates an \lst{AverageConditionData} struct and populates it using the \lst{AverageId} obtained through the constructor-passed map. It also gets the unit from the same map, to pass to the \lst{ValueParser}.
+
+Compound conditions like \texttt{and} and \texttt{or} are handled by recursively calling \lst{ConditionLoader::load_condition()} for each operand in the input array.
+The implementation of \lst{ConditionLoader::load_compound_condition_array()} can be seen in \cref{lst:load-compound}.
+This same method is also used for the implicit conjunctions.
+
+\begin{lstlisting}[float=t, label=lst:load-compound, caption=\lst{ConditionLoader::load_compound_condition_array()} loads conjunctive conditions by recursively calling \lst{ConditionLoader::load_condition()}.]
+AutopilotResult ConditionLoader::load_compound_condition_array
+    (const CborValue &condition_array, ConditionDefinition &condition) {
+    CborValue array_iterator;
+    if (!cbor_value_is_array(&condition_array) ||
+        cbor_value_enter_container(&condition_array,
+                                   &array_iterator) != CborNoError)
+        return AutopilotResult::LOADER_MALFORMED_COMPOUND_CONDITION;
+
+    CompoundConditionData data;
+    ConditionDefinition operand;
+    while (!cbor_value_at_end(&array_iterator)) {
+        auto err = load_condition(array_iterator, operand);
+        if (err != AutopilotResult::AUTOPILOT_OK)
+            return err;
+
+        data.operands.push_back(operand);
+        if (cbor_value_advance(&array_iterator) != CborNoError)
+            return AutopilotResult::LOADER_MALFORMED_COMPOUND_CONDITION;
+    }
+
+    condition.data = move(data);
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+As discussed in \cref{sec:implementation:config:condition}, the \texttt{between} operator is not a distinct condition type.
+Instead, as shown in \cref{lst:load-between}, it is deconstructed during loading into a \texttt{greater\_equals} condition and a \texttt{less\_than} condition.
+Those two conditions are then combined into a compound condition using \lst{ConditionType::AND}.
+The implementation reuses \lst{ConditionLoader::load_numerical_condition()} to automatically support averages and ensure the correct units are used.
+
+\begin{lstlisting}[float=p, label=lst:load-between, caption=\lst{ConditionLoader::load_between_condition()} loads \texttt{between} conditions using \lst{ConditionLoader::load_numerical_condition()}.]
+AutopilotResult ConditionLoader::load_between_condition(
+    const CborValue &condition_value,
+    ValueParser &value_parser,
+    ConditionDefinition &condition) {
+
+    ValueParser element_parser;
+    if (!cbor_value_is_array(&value_parser.cbor_value) ||
+        cbor_value_enter_container(&value_parser.cbor_value,
+            &element_parser.cbor_value) != CborNoError)
+        return AutopilotResult::LOADER_MALFORMED_BETWEEN_CONDITION;
+
+    ConditionDefinition lower_bound;
+    lower_bound.type = ConditionType::GREATER_EQUALS;
+    auto err = load_numerical_condition(condition_value,
+                                        element_parser,
+                                        lower_bound);
+
+    if (err != AutopilotResult::AUTOPILOT_OK)
+        return err;
+
+    if (cbor_value_advance(&element_parser.cbor_value) != CborNoError)
+        return AutopilotResult::LOADER_MALFORMED_BETWEEN_CONDITION;
+
+    ConditionDefinition upper_bound;
+    upper_bound.type = ConditionType::LESS_THAN;
+    err = load_numerical_condition(condition_value,
+                                   element_parser,
+                                   upper_bound);
+
+    if (err != AutopilotResult::AUTOPILOT_OK)
+        return err;
+
+    condition.type = ConditionType::AND;
+    condition.data = CompoundConditionData{{lower_bound, upper_bound}};
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+\subsection{State Machine Loading}
+\label{sec:implementation:loader:state}
+The \lst{StateMachineLoader} is the core component of the loader module, responsible for parsing a \acs{HSM} and converting it into the flat data structure defined in \cref{sec:implementation:config:fsm}.
+The process is divided into three main steps: recursively loading the states and resolving their names, flattening the resulting hierarchy, and finally, resolving transitions to external state machines.
+The class, shown in \cref{fig:state-machine-loader}, breaks these steps down into multiple methods.
+The same figure also shows a small, additional helper data structure called \lst{StateMachineLoader::LayerNode}.
+It is private to the \lst{StateMachineLoader} and represents a single \acs{FSM} layer.
+
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\linewidth]{images/state_machine_loader.pdf}
+    \caption{Class diagram of the \lst{StateMachineLoader} along with \lst{LayerNode}.}
+    \label{fig:state-machine-loader}
+\end{figure}
+
+\vspace{4\baselineskip}
+
+The initial loading phase is handled by \lst{StateMachineLoader::load_states()} recursively.
+This function calls either \lst{StateMachineLoader::load_named_states()} or \lst{StateMachineLoader::load_unnamed_states()} depending on the structure of the input. During this phase, all states and transitions are loaded into internal lists, and a tree of \lst{StateMachineLoader::LayerNode} structs is built to represent the \acs{HSM} hierarchy.
+When loading a state, its outputs are inherited from its parent state. Any outputs defined within the state itself are then applied, either by overriding the inherited values or, in the case of relative outputs, by modifying them.
+This hierarchical output definition allows for common outputs to be specified in a parent state while child states can introduce specializations.\\
+
+Transitions are loaded with their target specified as a string.
+Since the target state may not have been parsed yet, or may exist in a different state machine entirely, we implemented a \enquote{fixup} mechanism similar to the concept used in program linkers during compilation.
+When a transition is parsed, its target name and the ID of the newly created \lst{TransitionDefinition} are stored in a temporary fixup list.
+After all states have been loaded, this list can be used to go back and fix up the transition targets.\\
+
+The \lst{StateMachineLoader::load_named_states()} method, shown in \cref{lst:load-named}, handles layers with explicitly named states.
+It iterates through a \acs{CBOR} map where keys are state names and values are state definitions.
+For each entry, it creates a new \lst{StateDefinition}, inherits outputs from the parent, and then loads any specific outputs and transitions.
+If a nested \texttt{states} property is found, it makes a recursive call to \lst{StateMachineLoader::load_states()} to build a sub-layer.
+A special state name, \texttt{@init}, must be present in every named layer to designate the entry point.
+After parsing all states, it resolves all transitions targeting states within the current layer using the fixup list previously described.
+If a target name is not found in the current layer, it is assumed to be an external target (e.g., a maneuver) and is added to \lst{StateMachineLoader::external_transition_fixups} for final resolution after all state machines have been loaded.\\
+
+Conversely, \lst{StateMachineLoader::load_unnamed_states()}, shown in \cref{lst:load-unnamed}, processes layers of unnamed states defined in a \acs{CBOR} array.
+For each state in the array, it parses the mandatory \texttt{when} key to create an implicit incoming transition whose target is the new state.
+After creating all state definitions for the layer, it iterates through the created states again, adding the implicit incoming transitions from each state to every other state.
+This ensures that as soon as the condition for one state becomes true, the machine will transition to it.
+Explicitly defined transitions are added directly to \lst{StateMachineLoader::external_transition_fixups}, as they cannot target an unnamed state.
+
+\begin{lstlisting}[float=p, label=lst:load-named, caption={\lst{StateMachineLoader::load_named_states()} loads a layer of named states, creating state definitions and a sub-layer tree.}]
+AutopilotResult StateMachineLoader::load_named_states
+    (const CborValue &states_value, LayerNode &layer) {
+    //...
+    layer.type = LayerNode::NAMED;
+
+    unordered_map<string, StateId> state_name_to_id;
+    TransitionFixupList transition_fixups; // populated by load_transitions
+    while (!cbor_value_at_end(&states_iterator)) {
+        auto current_state_id = states.size();
+        layer.state_ids.push_back(current_state_id);
+
+        // ...parse name...
+
+        state_name_to_id.insert({move(name), current_state_id});
+
+        auto &&state = states.emplace_back();
+        state.outputs = states[layer.parent_state].outputs; // inheritance
+
+        // ...load outputs...
+        // ...load transitions...
+
+        if (cbor_value_map_find_value(&states_iterator, "states", &value)
+            == CborNoError && value.type != CborInvalidType) {
+            auto &&sub_layer = layer.sub_layers.emplace_back();
+            sub_layer.parent_state = current_state_id;
+
+            auto err = load_states(value, sub_layer);
+            if (err != AutopilotResult::AUTOPILOT_OK)
+                return err;
+        }
+        //...
+    }
+
+    // set initial state for flattening
+    auto id_result = state_name_to_id.find("@init");
+    if (id_result == state_name_to_id.end())
+        return AutopilotResult::LOADER_MALFORMED_NAMED_STATE;
+    layer.initial_state = id_result->second;
+
+    // resolve the target names in the fixup list
+    for (auto &&fixup : transition_fixups) {
+        auto id_result = state_name_to_id.find(fixup.first);
+        if (id_result == state_name_to_id.end())
+            // if target state is not in layer, assume it is external
+            external_transition_fixups.push_back(move(fixup));
+        else
+            transitions[fixup.second].target = id_result->second;
+    }
+
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+\begin{lstlisting}[float=p, label=lst:load-unnamed, caption=\lst{StateMachineLoader::load_unnamed_states()} parses an array of states and creates implicit transitions between them.]
+AutopilotResult StateMachineLoader::load_unnamed_states
+    (const CborValue &states_value, LayerNode &layer) {
+    //...
+    layer.type = LayerNode::UNNAMED;
+
+    while (!cbor_value_at_end(&states_iterator)) {
+        //...
+        auto current_state_id = states.size();
+        layer.state_ids.push_back(current_state_id);
+
+        // parse the implicit incoming transition
+        layer.when_transitions.push_back(transitions.size());
+        auto &&transition = transitions.emplace_back();
+        transition.target = current_state_id;
+
+        if (cbor_value_map_find_value(&states_iterator, "when", &value)
+            != CborNoError || value.type == CborInvalidType)
+            return AutopilotResult::LOADER_MALFORMED_UNNAMED_STATE;
+
+        auto err = condition_loader.load_condition(value,
+                                                   transition.condition);
+        if (err != AutopilotResult::AUTOPILOT_OK)
+            return err;
+
+        auto &&state = states.emplace_back();
+        state.outputs = states[layer.parent_state].outputs; // inheritance
+        //...
+    }
+
+    for (auto &&state_id : layer.state_ids) {
+        // explicit transitions from unnamed states
+        auto &&external_transitions = states[state_id].transitions;
+        vector<TransitionId> merged_transitions;
+        merged_transitions.reserve(external_transitions.size()
+                                   + layer.when_transitions.size());
+
+        // give each unnamed state a transtion to every other unnamed state
+        copy_if(layer.when_transitions.begin(),
+                layer.when_transitions.end(),
+                back_inserter(merged_transitions),
+                [this, state_id](TransitionId id)
+                { return transitions[id].target != state_id; });
+
+
+        merged_transitions.insert(merged_transitions.end(),
+            external_transitions.begin(), external_transitions.end());
+        states[state_id].transitions = move(merged_transitions);
+    }
+
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+\vspace{4\baselineskip}
+
+Once the entire hierarchy is loaded as a tree of \lst{LayerNode} objects, the flattening process phase.
+This phase is handled by \lst{StateMachineLoader::flatten_layer()} which, calls either \lst{StateMachineLoader::flatten_named_layer()} for named layers or for unnamed layers \lst{StateMachineLoader::flatten_unnamed_layer()}.
+Afterward, it calls itself recursively for all sublayers.
+For named layers, as shown in \cref{lst:flatten-named}, two main steps occur.
+First, transition inheritance is implemented by prepending all the parent state's outgoing transitions to the transition list of each child state.
+Second, a single, unconditional transition is added from the parent state to the child layer's initial state.
+This ensures that any transition targeting the parent state will now seamlessly enter its nested state machine.
+\\\\
+\begin{lstlisting}[label=lst:flatten-named, caption=Flattening a named layer involves prepending parent transitions and adding an entry transition from the parent to the initial child state.]
+AutopilotResult StateMachineLoader::flatten_named_layer
+    (const LayerNode &layer) {
+
+    auto &&parent_transitions = states[layer.parent_state].transitions;
+    for (auto &&state_id : layer.state_ids) {
+        // prepend parent state outgoing transitions on all child states
+        auto &&child_transitions = states[state_id].transitions;
+        child_transitions.insert(child_transitions.begin(),
+                                 parent_transitions.begin(),
+                                 parent_transitions.end());
+    }
+
+    // add transition from parent state to initial state
+    parent_transitions.push_back(transitions.size());
+    transitions.push_back({
+        .condition = {},
+        .external = false,
+        .target = layer.initial_state,
+    });
+
+    return AutopilotResult::AUTOPILOT_OK;
+}
+
+\end{lstlisting}
+\vspace{\baselineskip}
+
+Flattening an unnamed layer, shown in \cref{lst:flatten-unnamed}, follows a similar logic.
+Transition inheritance from the parent is also applied to all child states.
+However, instead of a single entry point, the parent state is given all the implicit \enquote{when transitions} that lead to its children.
+This makes the parent state responsible for evaluating which child substate to enter.
+To allow for exiting the nested state machine, each child state receives an additional transition that targets the parent state.
+The condition for this exit transition is the logical inverse of each child's \texttt{when} condition.
+Consequently, if the conditions for being in any of the child states are no longer met, the state machine transitions back to the parent.\\
+
+\begin{lstlisting}[float=t!, label=lst:flatten-unnamed, caption=Flattening an unnamed layer adds parent-to-child \enquote{when\break transitions} and child-to-parent transitions with inverted conditions.]
+AutopilotResult StateMachineLoader::flatten_unnamed_layer
+    (const LayerNode &layer) {
+
+    auto &&parent_transitions = states[layer.parent_state].transitions;
+    for (auto &&state_id : layer.state_ids) {
+        // prepend parent state outgoing transitions on all child states
+        auto &&child_transitions = states[state_id].transitions;
+        child_transitions.insert(child_transitions.begin(),
+                                 parent_transitions.begin(),
+                                 parent_transitions.end());
+
+        // add transition from each child to parent with inverse of its when
+        auto transition_result = find_if(
+            layer.when_transitions.begin(), layer.when_transitions.end(),
+            [this, state_id](TransitionId id)
+            { return transitions[id].target == state_id; });
+        if (transition_result == layer.when_transitions.end())
+            return AutopilotResult::LOADER_INVALID_STATE_MACHINE;
+
+        child_transitions.push_back(transitions.size());
+        transitions.push_back({
+            .condition = {
+                .type = ConditionType::INVERSE,
+                .data = CompoundConditionData{
+                    {transitions[*transition_result].condition}
+                }},
+            .external = false,
+            .target = layer.parent_state,
+        });
+    }
+
+    // add all when transitions from parent state to child states
+    parent_transitions.insert(parent_transitions.end(),
+                              layer.when_transitions.begin(),
+                              layer.when_transitions.end());
+
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+The final step, handled by \lst{StateMachineLoader::insert_external_transitions()}, resolves transitions to other state machines, such as maneuvers.
+It iterates through the pending \lst{StateMachineLoader::external_transition_fixups} and looks up each target name in the provided map of external state machine names to their IDs, as shown in \cref{lst:insert-external}.
+It then populates the \lst{TransitionDefinition::target_external} field of the corresponding transition and sets its \lst{external} flag to true, completing the link between state machines.
+\\
+\begin{lstlisting}[float=t, label=lst:insert-external, caption=\lst{StateMachineLoader::insert_external_transitions()} resolves transitions that target other state machines.]
+AutopilotResult StateMachineLoader::insert_external_transitions
+    (const unordered_map<string, StateMachineId> &external_name_to_id) {
+    for (auto &&fixup : external_transition_fixups) {
+        auto id_result = external_name_to_id.find(fixup.first);
+
+        // if target state is not external either the transition is invalid
+        if (id_result == external_name_to_id.end())
+            return AutopilotResult::LOADER_UNDEFINED_TRANSITION_TARGET;
+
+        transitions[fixup.second].external = true;
+        transitions[fixup.second].target_external = id_result->second;
+    }
+
+    external_transition_fixups.clear();
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+\subsection{Configuration Loading}
+\label{sec:implementation:loader:config}
+The \lst{AutopilotLoader} class, whose interface is shown in \cref{fig:autopilot-loader}, is the top-level component that orchestrates the entire loading process.
+Its single public method, \lst{load_autopilot_config}, takes a CBOR value representing the entire profile and populates an \lst{AutopilotConfig} struct.
+The entire loading process is split into several private methods.
+\\
+\begin{figure}[h!]
+    \centering
+    \includegraphics[width=\linewidth]{images/autopilot_loader.pdf}
+    \caption{Class diagram of the \lst{AutopilotLoader}.}
+    \label{fig:autopilot-loader}
+\end{figure}
+
+First, the \lst{AutopilotLoader} parses the optional \texttt{averages} and optinal \texttt{crew\_triggers} sections of the profile.
+For averages, it iterates through the object, extracting the average names from the key and the \lst{AverageDefinition} instances from the value.
+Each average name gets put in a map along with its ID and underlying input, which later gets passed to the \lst{ConditionLoader}.
+The \lst{AverageDefinition} structs are stored in the \lst{AutopilotLoader::averages} list.
+Crew trigger names on the other hand, are simply stored into a list of strings, as shown in \cref{lst:load-crew-trigger}.
+As mentioned in \cref{sec:implementation:loader:condition}, the index of a name in this list serves as its value in conditions.
+With this data, an instance of \lst{ConditionLoader} is created.
+\\\\
+\begin{lstlisting}[label=lst:load-crew-trigger, caption=\lst{AutopilotLoader::load_crew_triggers()} stores all crew trigger names in a list for use in the \lst{ConditionLoader}.]
+AutopilotResult AutopilotLoader::load_crew_triggers
+    (const CborValue &crew_triggers_value) {
+
+    CborValue crew_triggers_iterator;
+    if (!cbor_value_is_array(&crew_triggers_value) ||
+        cbor_value_enter_container(&crew_triggers_value,
+            &crew_triggers_iterator) != CborNoError)
+        return AutopilotResult::LOADER_MALFORMED_CONFIG;
+
+    while (!cbor_value_at_end(&crew_triggers_iterator)) {
+        string name;
+        if (!cbor_value_is_text_string(&crew_triggers_iterator) ||
+            cbor_value_get_string(&crew_triggers_iterator, &name)
+                != CborNoError)
+            return AutopilotResult::LOADER_MALFORMED_CREW_TRIGGER;
+
+        crew_trigger_names.push_back(move(name));
+        if (cbor_value_advance(&crew_triggers_iterator) != CborNoError)
+            return AutopilotResult::LOADER_MALFORMED_CREW_TRIGGER;
+    }
+
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+\vspace\baselineskip
+
+Next, the predefined modes (i.e., \texttt{standby}, \texttt{upwind}, \texttt{downwind}) are loaded, as shown in \cref{lst:load-modes}.
+For each mode, a new \lst{StateMachineLoader} is instantiated and used to load the corresponding \lst{StateMachineDefinition}.
+The loaders are stored in a list for later processing.
+Maneuvers are loaded similarly, iterating through the \texttt{maneuvers} object, creating a \lst{StateMachineLoader} for each, and storing them.
+Additionally, a mapping from maneuver name to its \lst{StateMachineId} is stored in \lst{AutopilotLoader::state_machine_name_to_id}.
+
+\begin{lstlisting}[float=t, label=lst:load-modes, caption=\lst{AutopilotLoader::load_predefined_modes()} loades the pre-defined modes using \lst{StateMachineLoader}.]
+AutopilotResult AutopilotLoader::load_predefined_modes
+    (const CborValue &modes_value) {
+    if (!cbor_value_is_map(&modes_value))
+        return AutopilotResult::LOADER_MALFORMED_CONFIG;
+
+    CborValue states_value;
+    state_machine_name_to_id.insert({"@auto", 0});
+    for (auto &&name : {"standby", "upwind", "downwind"}) {
+        if (cbor_value_map_find_value(&modes_value, name, &states_value)
+            != CborNoError)
+            return AutopilotResult::LOADER_MALFORMED_CONFIG;
+
+        StateMachineLoader state_machine_loader(*condition_loader);
+        auto err = state_machine_loader.load_state_machine(states_value);
+        if (err != AutopilotResult::AUTOPILOT_OK)
+            return err;
+
+        state_machine_loaders.push_back(move(state_machine_loader));
+    }
+
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+After all state machines have been parsed, the loader iterates through all stored loaders and calls \lst{StateMachineLoader::insert_external_transitions()}, providing the complete map of maneuver names to their IDs.
+This resolves all previously deferred external transitions.
+Finally, the loader retrieves the completed \lst{StateMachineDefinition} from each loader, bundles them with the averages into the final \lst{AutopilotConfig} object, and returns.
+
+
+
+\section{Runtime}
+\label{sec:implementation:runtime}
+Now, we describe the \texttt{runtime} module in detail.
+The runtime architecture is split into two levels, as shown in \cref{fig:runtime}.
+The lower level consists of the \lst{StateMachineRuntime} class, which is responsible for executing a single state machine.
+Complementarily, the higher level is the \lst{AutopilotRuntime} class, which orchestrates the overall behavior by managing the active \lst{StateMachineDefinition} in its \lst{StateMachineRuntime} instance.
+It handles automatic mode switching and processes transitions between different state machines (e.g., from a mode to a maneuver).
+Both classes use the \lst{InputManager} and \lst{OutputManager} interfaces to interact with the boat hardware, ensuring the runtime logic is decoupled from specific sensor and actuator implementations.
+Additionally, \lst{AverageSource} is used to abstract out the calculation of the custom averages.
+This is necessary, because there exists a multitude of averaging techniques and different kinds of inputs require different calculation approaches to get a correct result.\\
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{images/runtime_architecture.pdf}
+    \caption{Detailed class diagram of the \texttt{runtime} module.}
+    \label{fig:runtime}
+\end{figure}
+
+The next subsections describe various parts of the runtime in more detail.
+We start by discussing the public interface and how the \texttt{runtime} module should be embedded in external boat software.
+Next we explain, how conditions are evaluated, which lays the foundation for describing the inner workings of the \lst{StateMachineRuntime}.
+Finally, we take a closer look at external transitions and the automatic mode selection of the autopilot.
+
+\subsection{Public Interface}
+\label{sec:implementation:runtime:api}
+The public-facing \acs{API} of the runtime module is centered around the \lst{AutopilotRuntime} class.
+To integrate the autopilot, an external system first instantiates this class, providing it with concrete implementations of the \lst{InputManager} and \lst{OutputManager} interfaces in the constructor.
+After instantiation, it must be initialized with a profile by calling \lst{AutopilotRuntime::set_autopilot_config()}.
+From then on, the external system periodically calls \lst{AutopilotRuntime::tick()} to execute a single cycle of the autopilot logic.
+
+The runtime module is decoupled from the boat hardware and firmware through a set of interfaces that the external system must implement.
+First, the \lst{InputManager} interface is the gateway for all sensor data.
+It must provide methods for retrieving the current value of categorical inputs (\lst{InputManager::get_categorical_value()}) and numerical inputs (\lst{InputManager::get_numerical_value()}).
+Furthermore, it is responsible for creating and returning specific average calculators via the \lst{InputManager::get_average_source()} method.
+Second, the \lst{AverageSource} interface abstracts the process of calculating time-based averages for numerical inputs.
+Some inputs, such as \acs{SOG} and \acs{COG}, must be averaged combined in three-dimensional space to get the correct results.
+There are also many different possible implementation approaches for moving averages, the decision of which to use should be up to the boat manufacturer.
+Third, the \lst{OutputManager} interface allows the runtime to control the boat actuators.
+It exposes a single method, \lst{OutputManager::set_numerical_output()}, which the runtime calls to update the value of a specific output.
+The boat firmware is then free to apply any number of post-processing steps to those, such as boat stabilization by asymmetrically offsetting the rakes.
+
+Internally, the \lst{AutopilotRuntime} orchestrates the \lst{StateMachineRuntime}.
+When a configuration is set, it calls \lst{StateMachineRuntime::init_averages()} with all \lst{AverageDefinition} instances contained in the profile.
+Then, the \lst{StateMachineRuntime} requests all \lst{AverageSource} objects using \lst{InputManager::get_average_source()} and caches them for later use.
+Afterward, the \lst{AutopilotRuntime} also sets the \texttt{standby} state machine by calling \lst{StateMachineRuntime::set_state_machine()}.
+
+\subsection{Condition Evaluation}
+\label{sec:implementation:runtime:condition}
+At the core of the state machine logic is the evaluation of conditions.
+This is handled by the recursive method \lst{StateMachineRuntime::eval_condition()}.
+It takes a \lst{ConditionDefinition} and a boolean reference, which it sets to the evaluation result.
+The method uses a \lst{switch} statement on the condition type to determine how to evaluate it.
+
+For categorical conditions, the implementation retrieves the current value of the specified input using \lst{InputManager::get_categorical_value()}.
+\Cref{lst:eval-categorical} shows how it is compared to the value stored in the condition data depending on the \lst{ConditionType}.
+We use \lst{std::get_if()} to safely access the variant data, returning an error if the data type is incorrect.
+
+\begin{lstlisting}[float=t!, label=lst:eval-categorical, caption=Evaluation of categorical conditions.]
+case ConditionType::IS:
+case ConditionType::IS_NOT: {
+    auto data = get_if<CategoricalConditionData>(&condition.data);
+    if (data == nullptr)
+        return AutopilotResult::RUNTIME_INVALID_CATEGORICAL_CONDITION_DATA;
+
+    auto value = input_manager.get_categorical_value(data->input);
+    result = condition.type == ConditionType::IS
+                 ? value == data->value
+                 : value != data->value;
+    break;
+}
+\end{lstlisting}
+
+Numerical conditions are handled similarly, but with an extra check to differentiate between direct numerical inputs and custom averages.
+\Cref{lst:eval-numerical} shows this logic.
+If the condition data is of type \lst{NumericalConditionData}, the value is fetched directly from the \lst{InputManager}.
+If it is of type \lst{AverageConditionData}, the value is retrieved from the corresponding cached \lst{AverageSource} instance.
+The retrieved value is then compared against the stored threshold value.
+
+\begin{lstlisting}[float=t!, label=lst:eval-numerical, caption=Evaluation of numerical conditions including custom averages.]
+case ConditionType::LESS_THAN:
+case ConditionType::GREATER_EQUALS: {
+    float input_value;
+    float value;
+
+    if (holds_alternative<NumericalConditionData>(condition.data)) {
+        auto &&data = get<NumericalConditionData>(condition.data);
+        input_value = input_manager.get_numerical_value(data.input);
+        value = data.value;
+    } else if (holds_alternative<AverageConditionData>(condition.data)) {
+        auto &&data = get<AverageConditionData>(condition.data);
+        if (data.average >= averages.size())
+            return AutopilotResult::RUNTIME_AVERAGE_ID_OUT_OF_BOUNDS;
+        input_value = averages[data.average]->get_current_average();
+        value = data.value;
+    } else {
+        return AutopilotResult::RUNTIME_INVALID_NUMERICAL_CONDITION_DATA;
+    }
+
+    result = condition.type == ConditionType::LESS_THAN
+                 ? input_value < value
+                 : input_value >= value;
+    break;
+}
+\end{lstlisting}
+
+Next, compound conditions are evaluated by recursively calling \lst{StateMachineRuntime::eval_condition()} for each operand, as shown in \cref{lst:eval-compound}.
+The implementation is short-circuiting, meaning that for an \lst{ConditionType::OR} condition, evaluation stops as soon as an operand evaluates to true.
+Respectively for an \lst{ConditionType::AND} condition, it stops as soon as one evaluates to false.
+As a result, an empty \lst{ConditionType::AND} condition evaluates to true, while an empty \lst{ConditionType::OR} condition evaluates to false.
+\\
+\begin{lstlisting}[label=lst:eval-compound, caption=Evaluation of compound conditions with short-circuiting.]
+case ConditionType::OR:
+case ConditionType::AND: {
+    auto data = get_if<CompoundConditionData>(&condition.data);
+    if (data == nullptr)
+        return AutopilotResult::RUNTIME_INVALID_COMPOUND_CONDITION_DATA;
+
+    // empty AND == true; empty OR == false;
+    result = condition.type == ConditionType::AND;
+    for (auto &&operand : data->operands) {
+        auto err = eval_condition(operand, result);
+        if (err != AutopilotResult::AUTOPILOT_OK)
+            return err;
+
+        if ((condition.type == ConditionType::OR && result) ||
+            (condition.type == ConditionType::AND && !result))
+            break;
+    }
+    break;
+}
+\end{lstlisting}
+
+Finally, the \lst{ConditionType::INVERSE} condition simply negates the result of its single operand.
+\Cref{lst:eval-inverse} demonstrates that it first recursively evaluates the nested condition and then inverts the resulting boolean value.
+It also includes a check to ensure that the condition has exactly one operand.
+\\
+\begin{lstlisting}[label=lst:eval-inverse, caption=Evaluation of conditions with \lst{ConditionType::INVERSE}.]
+case ConditionType::INVERSE: {
+    auto data = get_if<CompoundConditionData>(&condition.data);
+    if (data == nullptr)
+        return AutopilotResult::RUNTIME_INVALID_INVERSE_CONDITION_DATA;
+    if (data->operands.size() != 1)
+        return AutopilotResult::RUNTIME_INVALID_INVERSE_CONDITION_DATA;
+
+    auto err = eval_condition(data->operands[0], result);
+    if (err != AutopilotResult::AUTOPILOT_OK)
+        return err;
+
+    result = !result;
+    break;
+}
+\end{lstlisting}
+
+\subsection{Internal Transitions}
+\label{sec:implementation:runtime:internal}
+The \lst{StateMachineRuntime} is responsible for executing a single state machine.
+Its main task is performed in the \lst{StateMachineRuntime::tick()} method, which is intended to be called periodically.
+As seen in \cref{lst:state-machine-tick}, on each call, the method iterates through all outgoing transitions of the current state.
+For each transition, it calls \lst{StateMachineRuntime::eval_condition()}.
+The first transition whose condition evaluates to true is taken by calling the \lst{StateMachineRuntime::do_transition()} method.
+\\
+\begin{lstlisting}[label=lst:state-machine-tick, caption=\lst{StateMachineRuntime::tick()} implements the core state machine behavior.]
+AutopilotResult StateMachineRuntime::tick() {
+    //...
+    for (auto &&transition_id : current_state->transitions){
+        if (transition_id >= transitions->size())
+            return AutopilotResult::RUNTIME_TRANSITION_ID_OUT_OF_BOUNDS;
+
+        auto &&transition = transitions->at(transition_id);
+        bool take_transition = false;
+        auto err = eval_condition(transition.condition, take_transition);
+        if (err != AutopilotResult::AUTOPILOT_OK)
+            return err;
+
+        if (take_transition)
+            return do_transition(transition);
+    }
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+The \lst{StateMachineRuntime::do_transition()} method, shown in \cref{lst:do-transition}, handles the logic for changing states.
+For an internal transition, it first sends all outputs defined in the target state to the \lst{OutputManager}.
+Afterward, it updates the \lst{StateMachineRuntime::current_state} pointer to point to the new state definition, completing the transition.
+\\
+\begin{lstlisting}[label=lst:do-transition, caption=Part of \lst{StateMachineRuntime::do_transition()} handling internal transitions.]
+AutopilotResult StateMachineRuntime::do_transition
+    (const TransitionDefinition &transition) {
+    //...
+    if (transition.target >= states->size())
+        return AutopilotResult::RUNTIME_STATE_ID_OUT_OF_BOUNDS;
+
+    auto &&target_state = states->at(transition.target);
+    for (auto &&output : target_state.outputs)
+        output_manager.set_numerical_output(output.first, output.second);
+
+    current_state = &target_state;
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+\subsection{External Transitions}
+\label{sec:implementation:runtime:external}
+Transitions between different state machines, such as from a mode to a maneuver, are called external transitions.
+This mechanism is initiated by the \lst{StateMachineRuntime} but handled by the higher-level \lst{AutopilotRuntime}.
+As shown in \cref{lst:do-external-transition}, when \lst{StateMachineRuntime::do_transition()} is called with a transition where the \lst{TransitionDefinition::external} flag is set, it does not change state internally.
+Instead, it stores the ID of the target state machine in \lst{StateMachineRuntime::external_target}, sets the \lst{StateMachineRuntime::current_state} to \lst{null}, and returns the special result code \lst{AutopilotResult::RUNTIME_EXTERNAL_TRANSITION}.
+\\
+\begin{lstlisting}[label=lst:do-external-transition, caption=Part of \lst{StateMachineRuntime::do_transition()} handling external transitions.]
+AutopilotResult StateMachineRuntime::do_transition
+    (const TransitionDefinition &transition) {
+    if (transition.external) {
+        external_target = transition.target_external;
+        current_state = nullptr;
+        return AutopilotResult::RUNTIME_EXTERNAL_TRANSITION;
+    }
+    //...
+}
+\end{lstlisting}
+
+This result code is then caught in the \lst{AutopilotRuntime::tick()} method, as shown in the lower part of \cref{lst:autopilot-tick}.
+Upon receiving the signal, it retrieves the target state machine ID.
+If the ID is zero, it signifies a return to one of the pre-defined modes.
+Otherwise, it loads the corresponding maneuver \lst{StateMachineDefinition} using \lst{StateMachineRuntime::set_state_machine()}, effectively switching to the new state machine for subsequent ticks.
+
+\subsection{Automatic Mode Selection}
+\label{sec:implementation:runtime:auto}
+The \lst{AutopilotRuntime} class orchestrates the high-level logic, including the automatic selection of pre-defined modes.
+This is also handled within \lst{AutopilotRuntime::tick()}, as seen in the upper part of \cref{lst:autopilot-tick}.
+If the autopilot is currently in a pre-defined mode, it checks the current \acs{POS} using \lst{InputManager::get_categorical_value()}.
+Whenever the point of sail has changed, it loads the appropriate new state machine from the currently loaded \lst{AutopilotConfig}.
+This check happens before the call to \lst{StateMachineRuntime::tick()}, ensuring that the state machine corresponding to the current sailing conditions is active for the current execution cycle.
+
+\begin{lstlisting}[float=p, label=lst:autopilot-tick, caption=\lst{AutopiloRuntime::tick()} handles automatic mode switching and external transition requests from the \lst{StateMachineRuntime}.]
+AutopilotResult AutopilotRuntime::tick() {
+    // handle auto mode
+    if (auto_mode) {
+        auto pos_val = input_manager.get_categorical_value(
+            AutopilotCategoricalInput::POINT_OF_SAIL);
+        auto new_point_of_sail = static_cast<PointOfSail>(pos_val);
+
+        if (current_point_of_sail != PointOfSail::UPWIND &&
+            new_point_of_sail == PointOfSail::UPWIND)
+            state_machine.set_state_machine(config->upwind);
+
+        if (current_point_of_sail != PointOfSail::DOWNWIND &&
+            new_point_of_sail == PointOfSail::DOWNWIND)
+            state_machine.set_state_machine(config->downwind);
+
+        current_point_of_sail = new_point_of_sail;
+    }
+
+    // tick state machine
+    auto err = state_machine.tick();
+    if (err != AutopilotResult::RUNTIME_EXTERNAL_TRANSITION)
+        return err;
+
+    // handle external transitions
+    auto next_state_machine = state_machine.get_external_target()
+                                           .value_or(0);
+    current_point_of_sail = PointOfSail::UNKNOWN;
+    auto_mode = next_state_machine == 0;
+
+    if (!auto_mode) {
+        if (next_state_machine > config->maneuvers.size())
+            return AutopilotResult::RUNTIME_MANEUVER_ID_OUT_OF_BOUNDS;
+
+        auto &&maneuver = config->maneuvers[next_state_machine - 1];
+        state_machine.set_state_machine(maneuver);
+    }
+
+    return AutopilotResult::AUTOPILOT_OK;
+}
+\end{lstlisting}
+
+
+
+\section{Program Testing}
+\label{sec:implementation:tests}
+In this section, we describe our unit testing environment and test coverage.
+Overall, we tested the autopilot from an integration standpoint, as well as its individual components.
+The test suite is primarily split up between \texttt{loader} and \texttt{runtime} modules, but also tests the facade.
+To run the tests, we mocked the \lst{InputManager} and \lst{OutputManager}, as well as the \lst{AverageSource}.
+Doing so allowed us to provide synthetic inputs for the runtime to tick through, while also capturing its output for assertions.
+
+\subsection{Testing Environment}
+\label{sec:implementation:tests:env}
+The \acs{ESP-IDF} supports on-chip unit testing using the Unity testing framework~\cite{bib:esp-unit}.
+When a component is placed in the \texttt{test} subdirectory of another component it is automatically interpreted as the associated test component.
+As a result, all tests within are automatically detected and compiled in when tests are run.
+Tests are source files starting with the word test that contain test cases defined using the \lst{TEST_CASE} macro.
+In addition, a \lst{test_runner} component was created, containing a main function that executes all tests in the suite.
+When the autopilot repository is built and executed as a standalone project, the \lst{test_runner} is used as the main component.
+However, if the autopilot is used in another project as a component, the \lst{test_runner} gets completely ignored.
+
+To supply the test cases with profiles we wrote a simple JavaScript utility that converts all \acs{JSON} profiles into their \acs{CBOR} representations.
+This utility is executed by the build system before every build.
+The resulting \acs{CBOR} files can then be embedded into the test firmware image.
+From there, the autopilot can load them via a pointer to the memory location where they have been embedded.
+
+The tests were run primarily with the widely used \acf{QEMU}, inside a container.
+\Cref{lst:containerfile} shows that the container is built on the existing \acs{ESP-IDF} container environment provided by Espressif.
+Only \acs{QEMU} and Node.js were added, for emulating the ESP32 and for converting the profiles, respectively.
+We also mount the autopilot directory in the container.
+This ensures that changes made to the code or tests on the host are immediately reflected in the container, and that the build files remain on the host.
+Finally, it runs the \lst{idf.py qemu monitor}, which builds the project and runs the tests in the emulator.
+It is also to run other \lst{idf.py} commands by supplying them as arguments to the container.
+
+\begin{lstlisting}[float=t, language=sh, label=lst:containerfile, caption=The Containerfile used to build the QEMU build and test container.]
+FROM espressif/idf:release-v5.4
+RUN apt install -y libgcrypt20 libglib2.0-0 libpixman-1-0
+                   libsdl2-2.0-0 libslirp0
+RUN python $IDF_PATH/tools/idf_tools.py install qemu-xtensa qemu-riscv32
+RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
+    && apt-get install -y nodejs
+RUN echo '. $IDF_PATH/export.sh' >> ~/.bashrc
+
+ENV IDF_GIT_SAFE_DIR="/autopilot"
+VOLUME /autopilot /autopilot/build /autopilot/managed_components
+WORKDIR /autopilot
+
+ENTRYPOINT ["/opt/esp/entrypoint.sh", "idf.py"]
+CMD ["qemu", "monitor"]
+\end{lstlisting}
+
+\subsection{Mocks}
+\label{sec:implementation:tests:mocks}
+We need to test the runtime using pre-determined sensor values.
+Unsurprisingly, we also want to compare the output values against their expected results.
+This required mocking both the \lst{InputManager} and the \lst{OutputManager}, as well as the \lst{AverageSource}.
+
+First, we will describe our mock implementation of the \lst{InputManager}.
+It uses two maps that store for every input a \lst{std::vector} of synthetic input values.
+These maps can be populated by \lst{MockInputManager::set_categorical_input()} and \lst{MockInputManager::set_numerical_input()} respectively.
+We also added a counter to keep track of current input value \lst{InputManager::get_categorical_input()} and \lst{InputManager::get_numerical_input()} should return.
+This counter gets incremented in \lst{MockInputManager::tick()}.
+
+Next, the mock implementation for \lst{AverageSource} simply delegates \lst{AverageSource::get_current_average()} to the \lst{InputManager}.
+More specifically, \lst{MockAverageSource} stores the numerical input for which it should return averages.
+Then, the method just returns the current value for that input using \lst{InputManager::get_numerical_input()}.
+
+Finally, the mock for the \lst{OutputManager} simply stores the outputs to a map.
+The map has a public read-only accessor to allow the tests to compare its content with the expected one.
+Like the \lst{MockInputManager}, there is a \lst{MockOutputManager::tick()} method that prints the outputs for diagnostics and traceability.
+
+\subsection{Loader Tests}
+\label{sec:implementation:tests:loader}
+The unit tests for the \texttt{loader} module covers the main parts of the loader \lst{AutopilotLoader}, \lst{StateMachineLoader} and \lst{ConditionLoader} separately.
+Additionally, the two string parsers, i.e., \lst{InputOutputParser} and \lst{ValueParser} are tested together as well.
+Before mentioning the different test cases for each component, we are going to explain the basic structure of all test cases using one for \lst{InputOutputParser} as an example.
+
+Fundamentally, all test cases are structured in a roughly equal way.
+Each component test has a source and a \acs{JSON} file containing for each test case the code and data, respectively.
+In the test code we first define a data structure (e.g., \lst{std::vector}, \lst{StateMachineDefinition}) containing the expected output of the test case.
+Next, we initialize a \lst{CborValue} to point to the correct test data for the current test case.
+Then, the code under test gets called (often repeatedly) with the \lst{CborValue} and its result gets stored in a data structure equivalent to the one we defined before.
+Last, the two data structures are compared with the equality operator, which checks for value equality.
+\Cref{lst:test-parser} shows a unit test checking whether the \lst{InputOutputParser} can properly parse all numerical outputs.
+\\
+\begin{lstlisting}[label=lst:test-parser, caption=Unit test for \lst{InputOutputParser} checking numerical output parsing.]
+TEST_CASE("numerical outputs", "[input output parser]") {
+    vector<AutopilotNumericalOutput> expected = {
+        AutopilotNumericalOutput::FOIL_RAKE_WINDWARD,
+        AutopilotNumericalOutput::FOIL_RAKE_LEEWARD,
+        AutopilotNumericalOutput::RUDDER_RAKE_WINDWARD,
+        AutopilotNumericalOutput::RUDDER_RAKE_LEEWARD,
+    };
+
+    CborValue values;
+    InputOutputParser output_parser;
+    if (cbor_value_map_find_value(&root, "numerical_outputs", &values)
+        != CborNoError) {
+        TEST_FAIL_MESSAGE("failed to find cbor for test case");
+        return;
+    }
+    if (!cbor_value_is_array(&values) || cbor_value_enter_container
+        (&values, &output_parser.cbor_value) != CborNoError) {
+        TEST_FAIL_MESSAGE("failed to enter cbor array");
+        return;
+    }
+
+    vector<AutopilotNumericalOutput> actual;
+    while (!cbor_value_at_end(&output_parser.cbor_value)) {
+        TEST_ASSERT_TRUE(
+            output_parser.try_get_numerical_output(actual.emplace_back()));
+        if (cbor_value_advance(&output_parser.cbor_value) != CborNoError) {
+            TEST_FAIL_MESSAGE("failed to enter cbor array");
+            return;
+        }
+    }
+
+    TEST_ASSERT(actual == expected);
+}
+\end{lstlisting}
+
+For \lst{InputOutputParser} the tests confirm that it can recognize the correct enum values for categorical inputs, numerical inputs and numerical outputs from their associated string representations.
+Similarly, the \lst{InputOutputParser} tests check whether the categorical values, like \acs{POS} or boat side etc., can be parsed from a string.
+Additionally, for numerical values we not only test the ability to parse all unit strings but whether the value itself gets correctly converted to the metric base unit.
+
+Next are the tests for the \lst{ConditionLoader} component.
+In general, we have at least one test case per possible condition operator that all check whether a correct \lst{ConditionDefinition} instance is produced for each type.
+Additionally, for the numerical operators we also confirm that they work when used with custom averages.
+
+The \lst{StateMachineLoader} tests use various custom state machines and check if each one translates correctly to a \lst{StateMachineDefinition}.
+First, we test a single named layer and a single unnamed layer in another test case, to confirm if the two types of states, transitions and outputs are loaded correctly in isolation.
+Second, we combine both layers, so one is nested within the other and test both combinations.
+This should ensure that the flattening algorithm produces the expected results.
+Last, we separately test that external transitions are correctly encoded in a \lst{TransitionDefinition}.
+
+Finally, the \lst{AutopilotLoader} was tested as a whole.
+To do so, we gave it small profiles with different combinations of optional elements.
+These include a minimal profile, one with maneuvers and transitions to them, another with custom averages and lastly a profile with crew triggers.
+
+\subsection{Runtime Tests}
+\label{sec:implementation:tests:runtime}
+We start with the tests for the \lst{Autopilot} facade, as it is a combination of a loader and a runtime test.
+There are three test cases that use the facade interface to load and tick three different profiles.
+We add synthetic inputs to the \lst{MockInputManager} in advance for each tick.
+For validation, we compared the outputs to a list of expected ones we defined in advance.
+This same method was applied to all the following tests.
+
+Unlike the facade tests, the \lst{AutopilotRuntime} tests no longer include any loading.
+Here, we set the mock inputs, as well as the \lst{AutopilotConfig} we want to pass to the runtime.
+After this, we can again tick the runtime and validate the results in the same way as we did for the autopilot test.
+The primary purpose of this group of tests is to ensure the correctness of transitions between modes and maneuvers.
+
+Finally, we also tested the \lst{StateMachineRuntime} separately.
+This works very similarly to the previous tests, just that we must now define and pass a \lst{StateMachineDefinition} to the runtime.
+Here, we test for the correct behavior within a state machine itself.
+The tests are meant to complement those of the autopilot runtime.
+One of our objectives is to validate the transitioning between named or unnamed states with different conditions.
+However, we also check for the recognition of external transitions.

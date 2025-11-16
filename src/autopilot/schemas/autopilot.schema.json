@@ -1,0 +1,319 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://flyte.cat/schemas/autopilot",
+    "title": "Flyte Autopilot Configuration",
+    "description": "A configuration that defines the behavior of the Flyte autopilot.",
+
+    "type": "object",
+    "properties": {
+        "averages": {
+            "description": "Defines custom averages over numerical inputs.",
+            "type": "object",
+            "patternProperties": {
+                "^[a-z][a-z0-9_]*_avg$": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "$ref": "autopilot-input-numerical.schema.json" },
+                        "length": { "$ref": "#/$defs/numericalValue" }
+                    },
+                    "required": [ "input", "length" ],
+                    "additionalProperties": false
+                }
+            },
+            "minProperties": 1,
+            "additionalProperties": false
+        },
+
+        "crew_triggers": {
+            "description": "Defines possible crew_trigger values.",
+            "type": "array",
+            "items": {
+                "type": "string",
+                "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+        },
+
+        "modes": {
+            "description": "Defines different operational modes (e.g. standby, upwind sailing, maneuvers).",
+            "type": "object",
+            "properties": {
+                "standby": {
+                    "description": "The first mode of the autopilot, when the boat is not moving.",
+                    "$ref": "#/$defs/states"
+                },
+                "upwind": {
+                    "description": "Automatically active while the boat is sailing upwind.",
+                    "$ref": "#/$defs/states"
+                },
+                "downwind": {
+                    "description": "Automatically active while the boat is sailing downwind.",
+                    "$ref": "#/$defs/states"
+                },
+                "maneuvers": {
+                    "description": "Custom maneuvers that can be activated by transitioning from a state in upwind or downwind mode.",
+                    "type": "object",
+                    "patternProperties": {
+                        "^[a-z][a-z0-9_]*$": {
+                            "type": "object",
+                            "allOf": [
+                                { "$ref": "#/$defs/withDescription" },
+                                { "$ref": "#/$defs/withStates" }
+                            ],
+                            "unevaluatedProperties": false
+                        }
+                    },
+                    "minProperties": 1,
+                    "additionalProperties": false
+                }
+            },
+            "required": [ "standby", "upwind", "downwind" ],
+            "additionalProperties": false
+        }
+    },
+    "required": [ "modes" ],
+
+    "$defs": {
+        "withDescription": {
+            "type": "object",
+            "properties": { "description": { "description": "A description for an object.", "type": "string" } }
+        },
+
+        "withTransitions": {
+            "type": "object",
+            "properties": {
+                "transitions": {
+                    "description": "Defines transitions to other state based on conditions.",
+                    "type": "array",
+                    "items": {
+                        "description": "Transitions to another state based on an optional condition.",
+                        "type": "object",
+                        "properties": {
+                            "to": { "type": "string" },
+                            "when": { "$ref": "#/$defs/condition" }
+                        },
+                        "required": [ "to" ],
+                        "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                }
+            },
+            "required": [ "transitions" ]
+        },
+
+        "withOutputs": {
+            "type": "object",
+            "properties": {
+                "outputs": {
+                    "description": "Defines outputs of a state.",
+                    "type": "array",
+                    "items": {
+                        "description": "Sets or adds a value for/to one output.",
+                        "type": "object",
+                        "properties": {
+                            "output": { "$ref": "autopilot-output-numerical.schema.json" },
+                            "value": { "$ref": "#/$defs/numericalValue" },
+                            "relative": { "type": "boolean" }
+                        },
+                        "required": [ "output", "value" ],
+                        "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                }
+            },
+            "required": [ "outputs" ]
+        },
+
+        "withStates": {
+            "type": "object",
+            "properties": {
+                "states": { "description": "Defines the states for a configurable state machine.", "$ref": "#/$defs/states" }
+            },
+            "required": [ "states" ]
+        },
+
+        "states": {
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": { "@init": { "$ref": "#/$defs/namedState" } },
+                    "patternProperties": { "^[a-z][a-z0-9_]*$": { "$ref": "#/$defs/namedState" } },
+                    "required": [ "@init" ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/unnamedState" },
+                    "minItems": 1,
+                    "uniqueItems": true
+                }
+            ]
+        },
+
+        "namedState": {
+            "description": "Represents a named state with outgoing transitions.",
+            "type": "object",
+            "allOf": [
+                { "$ref": "#/$defs/withDescription" }
+            ],
+            "anyOf": [
+                { "$ref": "#/$defs/withTransitions" },
+                { "$ref": "#/$defs/withOutputs" },
+                { "$ref": "#/$defs/withStates" }
+            ],
+            "unevaluatedProperties": false
+        },
+
+        "unnamedState": {
+            "description": "Defines an unnamed state with incoming conditions.",
+            "type": "object",
+            "allOf": [
+                { "$ref": "#/$defs/withDescription" },
+                { "properties": { "when": { "$ref": "#/$defs/condition" } }, "required": [ "when" ] }
+            ],
+            "anyOf": [
+                { "$ref": "#/$defs/withTransitions" },
+                { "$ref": "#/$defs/withOutputs" },
+                { "$ref": "#/$defs/withStates" }
+            ],
+            "unevaluatedProperties": false
+        },
+
+        "condition": {
+            "description": "Defines a condition based on an input value.",
+            "anyOf": [
+                {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/condition" },
+                    "minItems": 2,
+                    "uniqueItems": true
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "and": {
+                            "type": "array",
+                            "items": { "$ref": "#/$defs/condition" },
+                            "minItems": 2,
+                            "uniqueItems": true
+                        }
+                    },
+                    "required": [ "and" ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "or": {
+                            "type": "array",
+                            "items": { "$ref": "#/$defs/condition" },
+                            "minItems": 2,
+                            "uniqueItems": true
+                        }
+                    },
+                    "required": [ "or" ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "input": { "$ref": "autopilot-input-categorical.schema.json" },
+                        "is": { "type": "string", "minLength": 1 }
+                    },
+                    "required": [ "input", "is" ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "input": { "$ref": "autopilot-input-categorical.schema.json" },
+                        "is_not": { "type": "string", "minLength": 1 }
+                    },
+                    "required": [ "input", "is_not" ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "input": {
+                            "oneOf": [
+                                { "$ref": "autopilot-input-numerical.schema.json" },
+                                {
+                                    "description": "Refers to an average defined under 'autopilot/averages'.",
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]*_avg$"
+                                }
+                            ]
+                        },
+                        "less_than": { "$ref": "#/$defs/numericalValue" }
+                    },
+                    "required": [ "input", "less_than" ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "input": {
+                            "oneOf": [
+                                { "$ref": "autopilot-input-numerical.schema.json" },
+                                {
+                                    "description": "Refers to an average defined under 'autopilot/averages'.",
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]*_avg$"
+                                }
+                            ]
+                        },
+                        "greater_equals": { "$ref": "#/$defs/numericalValue" }
+                    },
+                    "required": [ "input", "greater_equals" ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "input": {
+                            "oneOf": [
+                                { "$ref": "autopilot-input-numerical.schema.json" },
+                                {
+                                    "description": "Refers to an average defined under 'autopilot/averages'.",
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]*_avg$"
+                                }
+                            ]
+                        },
+                        "between": {
+                            "type": "array",
+                            "prefixItems": [
+                                { "$ref": "#/$defs/numericalValue" },
+                                { "$ref": "#/$defs/numericalValue" }
+                            ],
+                            "items": false
+                        }
+                    },
+                    "required": [ "input", "between" ],
+                    "additionalProperties": false
+                }
+            ]
+        },
+
+        "numericalValue": {
+            "description": "Represents a value, which can be a simple number (in default unit), a string with specified unit, or a structured object.",
+            "anyOf": [
+                { "type": "number" },
+                { "type": "string", "pattern": "^[+-]?[0-9]+([.][0-9]+)?[a-zA-Z/_]+$" },
+                {
+                    "type": "object",
+                    "properties": {
+                        "value": { "type": "number" },
+                        "unit": { "type": "string", "pattern": "^[a-zA-Z/_]+$" }
+                    },
+                    "required": [ "value", "unit" ],
+                    "additionalProperties": false
+                }
+            ]
+        }
+    }
+}

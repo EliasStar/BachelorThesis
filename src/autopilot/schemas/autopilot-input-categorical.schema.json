@@ -1,0 +1,18 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://flyte.cat/schemas/input",
+    "title": "Flyte Autopilot Input",
+    "description": "Defines an input that returns predefined values for the Flyte autopilot.",
+
+    "type": "string",
+    "enum": [
+        "point_of_sail",
+
+        "windward_side",
+        "leeward_side",
+
+        "hulls_above_water",
+
+        "crew_trigger"
+    ]
+}

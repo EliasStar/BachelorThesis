@@ -1,0 +1,64 @@
+{"rule":"ITS_TO_IT_S","sentence":"^\\QLastly, heave is the vertical displacement of the center of the boat relative to the water surface, so its up and down movement.\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QIn an \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q, a state can be either a basic state or a superstate, which contains its own nested \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q.\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QThe core principle of an \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q is that if a system is in a superstate, it must also be in exactly one of its substates \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q.\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QEspressif, which we mentioned in \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q, provides an \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q component for a \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q parsing library called tinycbor.\\E$"}
+{"rule":"INDEPENDENTLY_FROM_OF","sentence":"^\\QFinally, the autopilot must also be completely independent from the outside system and easily adaptable.\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QThe autopilot should be an \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q component for easy integration with Flyte.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QIn our work, the hullsabovewater input is technically ordinal: H0 < H1 < H2.\\E$"}
+{"rule":"COMMA_PARENTHESIS_WHITESPACE","sentence":"^\\QIt takes a string that represents a floating point number (with an optional prepended + or -), and a unit such as kn, or .\\E$"}
+{"rule":"THE_CC","sentence":"^\\QThis allows us to skip the wrapper map and the and key.\\E$"}
+{"rule":"THE_HOW","sentence":"^\\QThe first state in the array where the when condition holds is chosen as the active state each tick.\\E$"}
+{"rule":"A_TO","sentence":"^\\QEach transition must have a when and a to key to define the condition and transition target.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QIn \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q we have defined two of these, called twsupwindavg and speedavg.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\Q\\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q is an example of the maneuvers map with one custom state machine called mymaneuver\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QWe chose the underlying type to be a uint8_t (one byte) for all of them, because we figured that 256 of each type is enough.\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QThe ConditionType enum struct maps the different operators allowed by the schema to a uint8_t.\\E$"}
+{"rule":"NON_STANDARD_WORD","sentence":"^\\QThe std::variant usually consists of one size_t (four bytes on ESP32) for discriminating between the variants.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QWhen the \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q binary file is compressed with gzip, this drops to an even tinier 1.2 KB, ensuring that it will be possible to store as many profiles on chip as necessary.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QBecause all temporary variables used during loading (e.g., fixup lists, maps) as well as the overhead necessary for function calls in general are stored there.\\E$"}
+{"rule":"THE_HOW","sentence":"^\\QFor unnamed states we can achieve something similar by leaving gaps between the when conditions (e.g., less than 4.5kn and greater equal 5.5kn).\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QLikewise, this is also the reason we implemented the autopilot as an \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q component.\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QWe chose the underlying type to be a uint8_t (one byte) for all of them, as 256 of each type is enough.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QBoth of the latter modules also depend on the AutopilotResult enum.\\E$"}
+{"rule":"UPPERCASE_SENTENCE_START","sentence":"^\\Qlanguage=C++\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QUniv.-Prof. Mag.\\E$"}
+{"rule":"UPPERCASE_SENTENCE_START","sentence":"^\\Qm #1\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QConsequently, we expose four outputs: rudderrakewindward, rudderrakeleeward, foilrakewindward, and foilrakeleeward.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\Qpointofsail can either be upwind or downwind.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\Qwindwardside is a simple flag given by the external system indicating whether the windward of the boat is the starboard or port side of the boat.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\Qleewardside is always the opposite of the windward side.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\Qhullsabovewater is supplied by the external system as either H0, H1, or H2.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\Qcrewtrigger is different from the other categorical inputs.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QFurthermore, courseoverground is the actual compass direction of progress of the boat.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QThen there is speedoverground, which is the actual speed of a vessel relative to the surface of the earth.\\E$"}
+{"rule":"UPPERCASE_SENTENCE_START","sentence":"^\\Qheading is the compass direction in which the bow points.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\Qapparentwindangle is the wind angle experienced on a moving boat, which is always a combination of the true wind and the wind created by the boat moving.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QSimilarly, apparentwindspeed is the wind speed experienced on a moving boat.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\Qtruewindangle is the angle between the heading and the direction from which the actual, ambient wind is coming.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QLikewise, truewindspeed is, as the name says, the true speed of the wind, i.e., without including for boat movement.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QThe mastangle is the angle that the mast has been rotated to.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QConsequently, we define the four outputs relative to the wind side instead of the boat side: rudderrakewindward, rudderrakeleeward, foilrakewindward, and foilrakeleeward.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QSome examples are pointofsail and crewtrigger for categorical inputs, heading or boatspeed for numerical inputs, and finally foilrakewindward and rudderrakeleeward for the numerical outputs.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QFirst, we have the equality checks is and isnot.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QWe provide lessthan and greaterequals so that boundaries between value ranges can be easily defined.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QWe provide lessthan and greaterequals so that continuous boundaries between value ranges can be easily defined.\\E$"}
+{"rule":"THE_CC","sentence":"^\\QThis allows to skip the wrapping object and the and key.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QFor example, in the named layer shown in \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q we have two states: @init and mystate.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QTransitions between these named states also have to be defined explicitly, for example from the initial state to mystate.\\E$"}
+{"rule":"A_TO","sentence":"^\\QEach transition must have a to key and an optional when key to define the condition and transition target.\\E$"}
+{"rule":"A_TO","sentence":"^\\QEach transition must have a to key and an optional when key to define the transition target and condition, as shown in \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q.\\E$"}
+{"rule":"AGREEMENT_SENT_START_2","sentence":"^\\QAlthough, only modes is required.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QIn \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q we have defined two, called twsupwindavg and speedavg.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QNext, there are is crewtriggers.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QNext, there is crewtriggers.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QFinally, it runs the idf.py qemu monitor, which builds the project and runs the tests in the emulator.\\E$"}
+{"rule":"COMMA_PARENTHESIS_WHITESPACE","sentence":"^\\QThe value must be a number, the unit a string, for example, \"value\": -0.6, \"unit\": \"deg\" .\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QFor diagnostics and tracability, it prints the outputs when on every tick.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QFundamentally, all test cases are structured in a roguhly equal way.\\E$"}
+{"rule":"ENGLISH_WORD_REPEAT_RULE","sentence":"^\\QCompound conditions like and and or are handled by recursively calling ConditionLoader::load_condition() for each operand in the input array.\\E$"}
+{"rule":"APOSTROPHE_PLURAL_","sentence":"^\\QThe condition for this exit transition is the logical inverse of each child's when condition.\\E$"}
+{"rule":"EN_A_VS_AN","sentence":"^\\QAs such, they could define a initiate-tack maneuver that triggers a transition to states dedicated to a tacking maneuver.\\E$"}
+{"rule":"SPACE_BETWEEN_NUMBER_AND_WORD","sentence":"^\\QTo do this, we made it possible to define a named average (e.g., longspeedavg) based on an existing numerical input (e.g., boatspeed), and a time length (e.g., 5min).\\E$"}
+{"rule":"TO_TOO","sentence":"^\\QThe maneuver state machines are not pre-defined and must be transitioned to manually.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QFor example, an angle can be expressed as deg, degrees, rad etc. or a speed as m/s, km/h, kn, kt, etc.\\E$"}
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QInstead, as shown in \\E(?:Dummy|Ina|Jimmy-|Dummy-|Maniquí-|Maniquíes-)[0-9]+\\Q, it is deconstructed during loading into a greaterequals condition and a lessthan condition.\\E$"}

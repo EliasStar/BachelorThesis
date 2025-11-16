@@ -1,0 +1,9 @@
+{
+    "scripts": {
+        "build": "node convert_profiles.mjs"
+    },
+    "dependencies": {
+        "ajv": "^8.17.1",
+        "cbor2": "^2.0.1"
+    }
+}

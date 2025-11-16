@@ -1,0 +1,163 @@
+{
+    "named_states": {
+        "@init": {
+            "transitions": [
+                { "to": "s1", "when": { "input": "point_of_sail", "is": "upwind" } },
+                { "to": "s2", "when": { "input": "point_of_sail", "is": "downwind" } }
+            ],
+            "outputs": [
+                { "output": "foil_rake_windward", "value": 0 },
+                { "output": "foil_rake_leeward", "value": 0 },
+                { "output": "rudder_rake_windward", "value": 0 },
+                { "output": "rudder_rake_leeward", "value": 0 }
+            ]
+        },
+        "s1": {
+            "transitions": [
+                { "to": "s2", "when": { "input": "point_of_sail", "is": "downwind" } }
+            ],
+            "outputs": [
+                { "output": "foil_rake_windward", "value": 1 },
+                { "output": "foil_rake_leeward", "value": 1 }
+            ]
+        },
+        "s2": {
+            "transitions": [
+                { "to": "s1", "when": { "input": "point_of_sail", "is": "upwind" } },
+                { "to": "s3", "when": { "input": "boat_speed", "greater_equals": 5 } },
+                { "to": "@init" }
+            ]
+        },
+        "s3": {
+            "outputs": [
+                { "output": "rudder_rake_windward", "value": -1 },
+                { "output": "rudder_rake_leeward", "value": -1 }
+            ]
+        }
+    },
+
+    "unnamed_states": [
+        {
+            "when": { "input": "boat_speed", "greater_equals": 5 },
+            "outputs": [
+                { "output": "foil_rake_windward", "value": -1 },
+                { "output": "foil_rake_leeward", "value": -1 },
+                { "output": "rudder_rake_windward", "value": -1 },
+                { "output": "rudder_rake_leeward", "value": -1 }
+            ]
+        },
+        {
+            "when": { "input": "point_of_sail", "is": "upwind" },
+            "outputs": [
+                { "output": "foil_rake_windward", "value": 1 },
+                { "output": "foil_rake_leeward", "value": 1 }
+            ]
+        },
+        {
+            "when": { "input": "point_of_sail", "is": "downwind" },
+            "outputs": [
+                { "output": "rudder_rake_windward", "value": 1 },
+                { "output": "rudder_rake_leeward", "value": 1 }
+            ]
+        }
+    ],
+
+    "named_substates": {
+        "@init": {
+            "transitions": [
+                { "to": "s1" }
+            ]
+        },
+        "s1": {
+            "transitions": [
+                { "to": "s2" }
+            ],
+            "outputs": [
+                { "output": "foil_rake_windward", "value": 1 },
+                { "output": "foil_rake_leeward", "value": 1 }
+            ],
+            "states": {
+                "@init": {
+                    "transitions": [
+                        { "to": "s1" }
+                    ]
+                },
+                "s1": {
+                    "transitions": [
+                        { "to": "s2" }
+                    ],
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 2, "relative": true },
+                        { "output": "foil_rake_leeward", "value": 2 }
+                    ]
+                },
+                "s2": {
+                    "transitions": [
+                        { "to": "@init" }
+                    ],
+                    "outputs": [
+                        { "output": "rudder_rake_windward", "value": 2, "relative": true },
+                        { "output": "rudder_rake_leeward", "value": 2 }
+                    ]
+                }
+            }
+        },
+        "s2": {
+            "transitions": [
+                { "to": "@init" }
+            ]
+        }
+    },
+
+    "unnamed_substates": {
+        "@init": {
+            "transitions": [
+                { "to": "s1" }
+            ]
+        },
+        "s1": {
+            "transitions": [
+                { "to": "s2" }
+            ],
+            "outputs": [
+                { "output": "foil_rake_windward", "value": 1 },
+                { "output": "foil_rake_leeward", "value": 1 }
+            ],
+            "states": [
+                {
+                    "when": { "input": "boat_speed", "less_than": 5 },
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 2, "relative": true },
+                        { "output": "foil_rake_leeward", "value": 2 }
+                    ]
+                },
+                {
+                    "when": { "input": "boat_speed", "greater_equals": 5 },
+                    "outputs": [
+                        { "output": "rudder_rake_windward", "value": 2, "relative": true },
+                        { "output": "rudder_rake_leeward", "value": 2 }
+                    ]
+                }
+            ]
+        },
+        "s2": {
+            "transitions": [
+                { "to": "@init" }
+            ]
+        }
+    },
+
+    "external_transition": {
+        "@init": {
+            "transitions": [
+                { "to": "s1", "when": { "input": "point_of_sail", "is": "upwind" } }
+            ]
+        },
+        "s1": {
+            "transitions": [
+                { "to": "@maneuvers/test", "when": { "input": "point_of_sail", "is": "upwind" } },
+                { "to": "@init" }
+            ]
+        }
+    }
+}

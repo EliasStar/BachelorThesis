@@ -1,0 +1,115 @@
+\cleardoubleoddpage
+
+\chapter{Introduction}
+\label{sec:introduction}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{images/ac75_boat.jpg}
+    \caption{Photo of America's Cup AC75 hydrofoil sailboat courtesy of Alex Carabi~\cite{bib:americascup}.}
+    \label{fig:america-cup}
+\end{figure}
+
+
+
+\section{Motivation}
+\label{sec:introduction:motivation}
+Autopilots have become increasingly popular in elite sports sailing, where they are used for controlling the sail and rudder of the boat.
+These settings would usually be chosen fully by humans.
+While we typically think of autopilots as a program that controls steering, they often find a slightly different purpose in (sport-)sailboats.
+In large foiling boats, such as the AC75 class used in the America's Cup (\cref{fig:america-cup}), they control various actuators on the boat to keep its pitch and heave within a sailor-defined range.
+They do this through electrically assisted hydraulics, which can operate the mast and sail in various ways.
+Furthermore, they can also control foils for generating lift and rudders.
+This keeps the boat more stable throughout wind inconsistencies and other short-term changes caused by the wind and water.
+
+Much of the formalized research~\cite{bib:santos2016design,bib:xie2024study,bib:ren2004fuzzy,bib:cruz2010autoheading,bib:su2023headingcontroller} into autopilots for sailboats are more concerned with boats for long-term sailing, for example in marine exploration.
+Often meant for multi-day or multi-week travels, these autopilots focus more on heading- or attitude control, or general navigation from one point to the next.
+They may, for example, control the rudder and main sail to follow a predetermined route and adjust course automatically.
+
+Current systems used in large competition boats are not publicly available and hard to port to other boat models.
+For example, the controller designed by \textcite{bib:bencatel2021fsf} for the America's Cup could be used on other boats.
+However, it requires re-modeling and re-tuning for the new boat's foil and actuator layout, and dynamics.
+This also applies to a change in sensors.
+Consequently, other manufacturers cannot easily expand on it to suit their specific needs.
+Not only that, but its behavior is not intended to be quickly and highly configurable by the sailor.
+For more substantial changes, very abstract parameters would need to be changed, such as changing the controller's feedback gains that determine how strongly it reacts to motion.
+It does not appear to be possible to easily tell the controller how to react in different wind or speed conditions.
+
+There are currently no consumer sport boats employing autopilot technology.
+Thus, sailors participating in recreational races miss out entirely on the potential performance improvements.
+Furthermore, casual sailors could benefit from an easier and more stable sailing experience, whilst also reducing the learning curve for aspiring sailors.
+
+
+
+\section{Objectives and Approach}
+\label{sec:introduction:objectives}
+In our thesis, we want to make autopilots available to a larger number of sailors.
+To achieve this, we develop an autopilot that must be (1) highly configurable, (2) efficient in runtime and memory, and (3) easy to implement on and port to other boats.
+Being highly configurable means that it should be easy and quick for the sailor to customize the behavior of the autopilot.
+Additionally, the method of configuration must be able account for all possible sailing conditions and also every possible reaction a sailor might have for them.
+The third requirement entails that it has to be independent of the hardware it runs on, and have a clear and well-defined interface for embedding into third-party software.
+
+Our approach for implementing this autopilot is to develop a configurable state machine that controls the boat.
+Different sailing phases (e.g., acceleration, takeoff, landing) can be derived from sailing conditions measurable with sensors.
+Based on the current phase settings are applied to the boat's actuators.
+State machines lend themselves well to this, as the different sailing phases can be easily represented as states.
+Changing sailing conditions result in transitions between the states and each state has associated outputs for actuators.
+This essentially allows us to model the whole sailing process.
+
+The state machine takes a configuration consisting of states and transitions and steps through them based on inputs gathered from sensors fitted to the boat.
+By designing a schema for the configuration of this state machine, we want to provide a simple way for creating and sharing custom, fine-tuned autopilots.
+Schema-compliant configurations should be easy to parse, to allow for quick switching between different state machines on the water.
+
+We develop the autopilot at the request of Flyte Sailing Innovations, a startup developing a new class of hydrofoil sailboats called Flyte~\cite{bib:flyte2025}.
+This boat class, shown in \cref{fig:flyte-boat}, is specifically targeted towards consumer sports.
+It intends to become the first lightweight (125kg target) hydrofoiling catamaran with an ESP32 based on-board controller.
+Being constrained to an ESP32 embedded environment highlights the importance of minimizing runtime and memory overhead in our implementation.
+Many of our initial requirements and assumptions are based on Flyte, for example, the available sensors and actuators.
+Nevertheless, one major goal is to make the autopilot independent of Flyte and regard it as the first of possibly many boat manufacturers that use it.
+If other manufacturer in the future do not have the same requirements as Flyte  the autopilot design or implementation can be adjusted accordingly.
+
+
+
+\section{Outline}
+\label{sec:introduction:outline}
+Following this introduction this thesis starts with the short but essential \cref{sec:background}.
+There we provide the reader with the necessary prior knowledge and context for the remaining work.
+Next, \cref{sec:overview} offers an overview of the entire autopilot project to help the reader situate themselves in the next two chapters.
+The first of which, \cref{sec:schema-design}, concerns itself with the design and creation of the configuration schema.
+We explain the prerequisites, goals, and reasons behind certain design decisions regarding the schema.
+\Cref{sec:implementation}, the second main chapter, describes the implementation of the autopilot in detail.
+Besides commenting on the source code itself, we also introduce the development environment and test setup we used.
+Afterward, we evaluate the project from a user's as well as boat manufacturer's point of view in \cref{sec:usage-evaluation}.
+We then compare our project in \cref{sec:related-work} to existing solutions from literature and industry.
+In the second to last \cref{sec:limitations} we take a critical look at our project and write about possible improvements, open research questions and future work.
+Finally, \cref{sec:conclusion} concludes the thesis by summarizing the key points and takeaways from our project.
+
+
+
+\section{Work Attribution}
+\label{sec:introduction:attribution}
+The writing of this thesis was equally divided between the two authors.
+Elias was primarily responsible for \cref{sec:introduction}, \cref{sec:overview}, \cref{sec:implementation}.
+In turn, Kira focused on \cref{sec:schema-design}, \cref{sec:related-work}, \cref{sec:conclusion}.
+The remaining chapters have contributions from both authors.
+Kira contributed \cref{sec:background:vpp} and \cref{sec:background:flyte} to \cref{sec:background}.
+She was also responsible for \cref{sec:usage-evaluation:usage} in \cref{sec:usage-evaluation} and parts of \cref{sec:limitations}, specifically \cref{sec:limitations:validation} and \cref{sec:limitations:questions}.
+Parts of \cref{sec:background}, specifically \cref{sec:background:sailing} and \cref{sec:background:fsm} were written by Elias.
+He also contributed to \cref{sec:usage-evaluation} by writing \cref{sec:usage-evaluation:performance} and authored \cref{sec:limitations:improvements} and \cref{sec:limitations:integration} within \cref{sec:limitations}.
+
+Similar to the written part, the practical part of this thesis has also been split up between the authors.
+The schema design process and implementation using \acs{JSON} schema was a collaborative effort and cannot be attributed to a single author.
+Likewise, the implementation work is split equally between the two authors with significant parts of the code being written in direct collaboration, i.e., pair programming.
+Elias was primarily responsible for the configuration model and the core state machine runtime.
+He also contributed the parsers and condition loader to the \texttt{loader} module.
+In turn, Kira focused on the state machine and autopilot loader.
+Additionally, she developed the autopilot runtime and the high-level autopilot facade.
+Testing responsibilities were more clearly divided with Kira writing the tests for the \text{runtime} module and the facade while also creating the necessary mocks.
+Complementarily, Elias implemented the tests for the \text{loader} module and was responsible for setting up the test runner.
+
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\linewidth]{images/flyte_boat.png}
+    \caption{Rendering of the Flyte hydrofoil catamaran sailboat~\cite{bib:flyte2025}.}
+    \label{fig:flyte-boat}
+\end{figure}

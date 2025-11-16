@@ -1,0 +1,24 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://flyte.cat/schemas/profile",
+    "title": "Flyte Profile",
+    "description": "A Flyte profile that defines various settings for the boat.",
+
+    "type": "object",
+    "properties": {
+        "name": {
+            "description": "User-friendly name for the profile.",
+            "type": "string"
+        },
+        "description": {
+            "description": "Detailed description of the profile.",
+            "type": "string"
+        },
+
+        "autopilot": {
+            "description": "The autopilot configuration for this profile.",
+            "$ref": "autopilot.schema.json"
+        }
+    },
+    "required": [ "name", "autopilot" ]
+}

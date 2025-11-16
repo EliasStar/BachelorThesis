@@ -1,0 +1,112 @@
+{
+    "categorical_inputs": [
+        "point_of_sail",
+        "windward_side",
+        "leeward_side",
+        "hulls_above_water",
+        "crew_trigger"
+    ],
+
+    "numerical_inputs": [
+        "heading",
+        "boat_speed",
+        "course_over_ground",
+        "speed_over_ground",
+        "apparent_wind_angle",
+        "apparent_wind_speed",
+        "true_wind_angle",
+        "true_wind_speed",
+        "pitch",
+        "roll",
+        "mast_angle"
+    ],
+
+    "numerical_outputs": [
+        "foil_rake_windward",
+        "foil_rake_leeward",
+        "rudder_rake_windward",
+        "rudder_rake_leeward"
+    ],
+
+    "point_of_sail_categorical_values": [
+        "upwind",
+        "downwind"
+    ],
+
+    "boat_side_categorical_values": [
+        "starboard",
+        "right",
+        "port",
+        "left"
+    ],
+
+    "hulls_above_water_categorical_values": [
+        "h0",
+        "0",
+        "zero",
+        "h1",
+        "1",
+        "one",
+        "h2",
+        "2",
+        "two"
+    ],
+
+    "second_numerical_values": [
+        "1s",
+        "1sec",
+        "1second",
+        "1seconds",
+        "1min",
+        "1minute",
+        "1minutes",
+        "1h",
+        "1hour",
+        "1hours"
+    ],
+
+    "meter_numerical_values": [
+        "1m",
+        "1meter",
+        "1meters",
+        "1dm",
+        "1decimeter",
+        "1decimeters",
+        "1cm",
+        "1centimeter",
+        "1centimeters",
+        "1mm",
+        "1millimeter",
+        "1millimeters",
+        "1km",
+        "1kilometer",
+        "1kilometers",
+        "1nmi",
+        "1nauticalmile",
+        "1nauticalmiles"
+    ],
+
+    "degree_numerical_values": [
+        "1deg",
+        "1degree",
+        "1degrees",
+        "1rad",
+        "1radian",
+        "1radians"
+    ],
+
+    "meter_per_second_numerical_values": [
+        "1m/s",
+        "1mps",
+        "1meterpersecond",
+        "1meter_per_second",
+        "1km/h",
+        "1kmph",
+        "1kilometerperhour",
+        "1kilometer_per_hour",
+        "1kn",
+        "1kt",
+        "1knot",
+        "1knots"
+    ]
+}

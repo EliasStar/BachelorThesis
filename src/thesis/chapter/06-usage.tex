@@ -1,0 +1,403 @@
+\cleardoubleoddpage
+
+\chapter{Usage and Evaluation}
+\label{sec:usage-evaluation}
+As we already covered the functional correctness of the autopilot in \cref{sec:implementation:tests}, this chapter assesses the practical viability and performance of our proposed solution.
+First, we will go through a usage example of the entire system.
+To do so, we construct a profile and implement the \lst{InputManager}, \lst{OutputManager} and the \lst{AverageSource}.
+After this, the second section provides a performance evaluation.
+This not only concerns the runtime efficiency but also the memory footprint of multiple autopilot configurations.
+We assess the time to load the profiles, the time to tick, and the size of the fully populated \lst{AutopilotConfig} structs on the heap.
+Finally, in the last section a plan for a more comprehensive, practical evaluation is proposed.
+
+
+
+\section{Usage Example}
+\label{sec:usage-evaluation:usage}
+For our usage example, we want to create a profile with the purpose of providing assistance in light winds and during tacking.
+To keep things simple, we will only use some states in upwind, and a maneuver for tacking that can be announced with a crew trigger.
+Then, we demonstrate how to integrate and run the autopilot into existing boat software by the example of Flyte.
+
+\subsection{Creating a Profile}
+\label{sec:usage-evaluation:usage:profile}
+A sailor wants to create a profile.
+Whether they use a \acs{GUI} or a code editor to do so, they generate a \acs{JSON} profile that fulfills their needs.
+For example, maybe we want a profile that can provide some minor support while sailing in light winds.
+Another goal could be to announce tacks and set the foil rakes to assist with this before tacking.
+While tacking, the foil rakes should go back to ones that help with sailing.
+
+\begin{lstlisting}[float=p, label=lst:example-profile, caption=Simple example \acs{JSON} profile showing \texttt{upwind} mode and maneuver.]
+{
+    "$schema": "profile.schema.json",
+    "name": "Low speed and tack",
+    "description": "Low speeds and tacking assistance, foil rakes only",
+    "autopilot": {
+        "modes": {
+            "standby": { /* set rakes to zero */ },
+            "upwind": [
+                {
+                    "when": { "input": "boat_speed", "less_than": "5.0kn" },
+                    "outputs": [
+                        { "output": "foil_rake_leeward", "value": 1 },
+                        { "output": "foil_rake_windward", "value": 1 }
+                    ]
+                },
+                {
+                    "when": { "input": "boat_speed",
+                              "between": [ "5.0kn", "10.0kn" ] },
+                    "transitions": [ { "to": "@maneuvers/tack", "when":
+                        { "input": "crew_trigger", "is": "tack" } } ],
+                    "outputs": [
+                        { "output": "foil_rake_leeward", "value": 4 },
+                        { "output": "foil_rake_windward", "value": 2 }
+                    ]
+                },
+                {
+                    "when": { "input": "boat_speed",
+                              "greater_equals": "10.0kn" },
+                    "transitions": [ { "to": "@maneuvers/tack", "when":
+                        { "input": "crew_trigger", "is": "tack" } } ],
+                    "outputs": [
+                        { "output": "foil_rake_leeward", "value": 5 },
+                        { "output": "foil_rake_windward", "value": 3 }
+                    ]
+                }
+            ],
+            "downwind": [ /* similar to upwind */ ],
+            "maneuvers": {
+                "tack": {
+                    "@init": {
+                        "transitions": [ { "to": "@auto", "when": { "input":
+                            "true_wind_angle", "between": [ -5, 5 ] } } ],
+                        "outputs": [
+                            { "output": "foil_rake_leeward", "value": 3 },
+                            { "output": "foil_rake_windward", "value": 0 }
+                        ]
+                    }
+                }
+            }
+        }
+    }
+}
+\end{lstlisting}
+
+One possibility is to work with \texttt{boat\_speed}, as optimal foil rakes change with speed.
+We therefore create a couple of states in upwind (and downwind, which we will leave out for this example), covering a few lower speed ranges that can expected with light winds.
+Furthermore, we add a maneuver called \texttt{tack} that sets the foil rakes, waits until the boat is roughly facing the wind, and transitions back to upwind with an \texttt{@auto} target.
+Once we have this, we can add a transition away from the upwind states with higher boat speeds to the \texttt{tack} maneuver whenever the tacking crew trigger is received.
+
+\Cref{lst:example-profile} shows how this profile might look.
+Being able to reuse the \texttt{tack} maneuver already significantly reduces the profile size.
+We have deliberately left out some parts of the profile, such as the downwind mode, jibe maneuver, and standby outputs, for brevity.
+This omission was made to keep the example concise.
+
+\subsection{Implementing the Interfaces}
+\label{sec:usage-evaluation:usage:impl}
+To integrate the autopilot, we first need to implement its interfaces for input, output, and averages.
+To do so, we are going to add the relevant classes in Flyte's codebase.
+The implementations presented here might be an oversimplification, but they showcase the overall process.
+
+Flyte has a class called \lst{DataHub} that gathers sensor data and performs some pre-processing on it.
+It also generates the calculated inputs and averages.
+It provides many getters which we can use.
+
+We first create a header file for each implementation class, shown exemplary for the \lst{InputManager} in \cref{lst:input-manager-impl-hpp}.
+It serves the simple purpose of overriding the virtual methods of the abstract input and output manager.
+\\
+\begin{lstlisting}[label=lst:input-manager-impl-hpp, caption=Header file for example \lst{InputManager} implementation.]
+#include <runtime/external/input_manager.hpp>
+class InputManagerImpl : public InputManager {
+public:
+    uint32_t get_categorical_value(AutopilotCategoricalInput in) override;
+    float get_numerical_value(AutopilotNumericalInput in) override;
+    unique_ptr<AverageSource> get_average_source(
+        const AverageDefinition &avg) override;
+};
+\end{lstlisting}
+
+Next, we implement the \lst{InputManager} methods in \cref{lst:input-manager-impl-cpp}.
+With the \lst{DataHub}, it is as simple as using switch statements to use the correct getters for the categoric and numeric inputs.
+For \lst{InputManager::get_average_source()}, we create a \lst{DataHubAverageSource} class that overrides the \lst{AverageSource::get_current_average()} method.
+The method can then again use a getter from the \lst{DataHub}, which gets a moving average of the input whenever called.
+
+\begin{lstlisting}[float=p, label=lst:input-manager-impl-cpp, caption=Example implementation of \lst{InputManager} methods.]
+uint32_t InputManagerImpl::get_categoric_value(AutopilotCategoricInput in) {
+    switch (in)
+    {
+    case AutopilotCategoricInput::POINT_OF_SAIL:
+        return static_cast<uint32_t>(DataHub::GetPointOfSail());
+    case AutopilotCategoricInput::HULLS_ABOVE_WATER:
+        return static_cast<uint32_t>(DataHub::GetHullsAboveWater());
+    // ... additional categoric inputs
+    }
+}
+
+float InputManagerImpl::get_numeric_value(AutopilotNumericInput in) {
+    switch (in)
+    {
+    case AutopilotNumericInput::HEADING:
+        return DataHub::GetHeadingDeg();
+    case AutopilotNumericInput::COURSE_OVER_GROUND:
+        return DataHub::GetCourseOverGroundDeg();
+	// ... additional numeric inputs
+}
+
+unique_ptr<AverageSource> InputManagerImpl::get_average_source(
+    const AverageDefinition &avg) {
+    // Return an AverageSource that queries DataHub
+    struct DataHubAverageSource : public AverageSource {
+        AverageDefinition &avg_def;
+        DataHubAverageSource(const AverageDefinition &d) : avg_def(d) {}
+        float get_value() override {
+            return DataHub::GetAverageValue(avg_def);
+        }
+    };
+    return unique_ptr<AverageSource>(new DataHubAverageSource(avg));
+}
+\end{lstlisting}
+
+Now that the inputs are covered, all that is left to do are the outputs.
+In our example, we have \lst{OutputManager::set_numeric_output()} call setters on a static \lst{MotorTask} class.
+However, it first has to figure out whether the wind-relative output (windward or leeward) is supposed to target the port or starboard motor.
+It therefore uses a helper function that infers the boat side from the \lst{DataHub::TackSide} value.
+The \lst{DataHub} calls the windward side \enquote{tack side}, as it is always the side the boat has to turn towards to tack.
+The implementation is shown in \cref{lst:output-manager-impl-cpp}.
+As demonstrated, the implementation of the interfaces can be rather simple, assuming that the collection of sensor data is already unified in the external system.
+\\
+\begin{lstlisting}[label=lst:output-manager-impl-cpp, caption=Example implementation of \lst{OutputManager} methods.]
+void OutputManagerImpl::set_numeric_output(
+    AutopilotNumericOutput output, float value) {
+    bool isStarboard = (DataHub::GetTackSide() == TackSide::STARBOARD);
+    auto pickWindward = [&](MotorId port, MotorId star)
+        { return isStarboard ? star : port; };
+    auto pickLeeward = [&](MotorId port, MotorId star)
+        { return isStarboard ? port : star; };
+
+    switch (output)
+    {
+    case AutopilotNumericOutput::FOIL_RAKE_WINDWARD:
+        MotorsTask::RaiseEvent(
+            pickWindward(MotorId::FoilPort, MotorId::FoilStarboard),
+            EventType::MOVE_TO_RAKE_REQUEST_CDEG,
+            value);
+        break;
+    case AutopilotNumericOutput::FOIL_RAKE_LEEWARD:
+        MotorsTask::RaiseEvent(
+            pickLeeward(MotorId::FoilPort, MotorId::FoilStarboard),
+	        EventType::MOVE_TO_RAKE_REQUEST_CDEG,
+            value);
+        break;
+    //...
+    }
+}
+\end{lstlisting}
+
+\subsection{Running the Autopilot}
+\label{sec:usage-evaluation:usage:run}
+To run the autopilot, we need to create an instance of the \lst{Autopilot} class and pass a \acs{CBOR} profile to \lst{Autopilot::load_config_from_cbor_buffer()}.
+After doing so, \lst{Autopilot::tick()} needs to be called in regular intervals.
+Flyte has an \lst{AutopilotTask}, which runs on a separate thread and takes care of this.
+
+In the example shown in \cref{lst:autopilot-task} we will simply initialize the \lst{InputManager}, \lst{OutputManager} and \lst{Autopilot} statically.
+Then, in the initialization function of the \lst{AutopilotTask}, we just need to pass a \acs{CBOR} buffer to the autopilot.
+In the case of Flyte, the profile from earlier is converted to \acs{CBOR} and uploaded to the Flyte hardware through the web-based \acs{GUI}.
+It can later be retrieved from flash storage and passed to the method.
+Finally, we just call \lst{Autopilot::tick()} in the task loop.
+This causes the autopilot to tick every 10~Hz, updating the state machine and outputs at this interval.
+\\
+\begin{lstlisting}[label=lst:autopilot-task, caption=Possible embeddeding of autopilot component using a FreeRTOS task.]
+static InputManagerImpl input_manager;
+static OutputManagerImpl output_manager;
+static Autopilot autopilot(input_manager, output_manager);
+
+void AutopilotTask::init(const uint8_t *buffer, size_t size) {
+	auto result = autopilot.load_config_from_cbor_buffer(buffer, size);
+    //... (error handling omitted)
+}
+
+void AutopilotTask::taskLoop() {
+    const TickType_t interval = pdMS_TO_TICKS(100); // 10 Hz
+    TickType_t lastWake = xTaskGetTickCount();
+    while (true) {
+        auto result = autopilot.tick();
+        //... (error handling omitted)
+        vTaskDelayUntil(&lastWake, interval);
+    }
+}
+\end{lstlisting}
+
+We now have a simplified, abstracted version of how the autopilot could be integrated.
+We have left out many of the tasks the external system would have to complete, such as calculating averages and derived input values in the background.
+However, this also demonstrates how little the autopilot needs to know about the external system to function.
+
+
+
+\section{Performance Analysis}
+\label{sec:usage-evaluation:performance}
+Performance remains an important aspect when running the autopilot on constrained systems such as the ESP32.
+To test this, we took an ESP32-S3 and flashed it with our autopilot.
+For the runtime tests we ran our test suite with attached timers.
+The memory usage tests look at the amount of memory our \lst{AutopilotConfig} takes up on the heap.
+For this, we used a separate, minimal project and embedded the autopilot.
+
+All tests were done on four profiles.
+Two profiles with three states, one with ten states and finally a profile with 56 states.
+The first profile has three unnamed states in total, one for each mode, each with a regular condition.
+The second profile also has three unnamed states, with the main difference being that it uses an averaged input for its conditions.
+The third profile has ten unnamed states and three explicit transitions.
+Again, each state has a regular condition.
+It does not have any nested state machines, only a single layer of unnamed states in each mode, and a maneuver that is being transitioned to.
+The last profile has 56 states and seven explicit transitions, oftentimes with up to three layers of nesting.
+Consisting of only unnamed states with conditions, the loader has to do a lot of work to create transitions between all the states in a layer.
+
+\subsection{Load Time}
+\label{sec:usage-evaluation:performance:load}
+Runtime efficiency was tested in terms of load time and tick time.
+We used the existing autopilot tests, where the loader and runtime are called from the autopilot facade, as this is how it would likely be used in practice.
+
+First, we performed the autopilot tests and looked at the load time across all profiles.
+This involved passing a pointer to a \acs{CBOR} buffer to the autopilot, and testing the time it takes for it to return a result.
+Our results have been summarized in \cref{tab:eval-load-times}.
+Additionally, we illustrated them in \cref{fig:eval-load-times}, with each bar representing a profile with its load time in milliseconds.
+
+\begin{table}[h]
+    \centering
+    \caption{Median load times for four different-sized profiles measured on an ESP32-S3 chip.}
+    \label{tab:eval-load-times}
+    \begin{tabular}{l r}
+        \toprule
+        \textbf{Profile}          & \textbf{Load Time} \\
+        \midrule
+        Three states              & 7.09 ms            \\
+        Three states with average & 6.94 ms            \\
+        Ten states                & 18.61 ms           \\
+        56 states                 & 131.21 ms          \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{figure}[b]
+    \centering
+    \includegraphics[width=\linewidth]{images/eval_load_times.png}
+    \caption{Median load times for four different-sized profiles measured on an ESP32-S3 chip.}
+    \label{fig:eval-load-times}
+\end{figure}
+
+Loading a full configuration (constructing the internal \lst{AutopilotConfig} data structure) took on the order of a few milliseconds.
+There seems to be no real difference between the 3-state profile with averages and the one without.
+Very little variability was observed across runs.
+Because the only difference between the first two profiles is that one contains an average definition, we would expect the second one to take longer to load.
+However, exactly the opposite appears to be the case.
+We found that this had to do with the order they were in, as the first profile to be loaded always incurred some additional overhead.
+This is probably due to how the ESP32 manages its memory.
+
+The profile with 10 states took noticeably longer.
+However, at about 18.5 milliseconds, the increase in load is not roughly three times longer than the small profiles as one might expect.
+This indicates that there is some overhead from beginning the profile traversal that is not related to the number state machines themselves.
+We attribute this to the \acs{CBOR} parser being initialized, as well as the traversal and checking of the structure of the profile (averages, modes, maneuvers).
+
+Finally, the 56-state profile shows a very large jump in load time, at around 131 milliseconds.
+While this is quite high, it is also somewhat expected considering the number of states.
+However, it does appear that the nested hierarchy itself contributes a penalty to load time, as the increase is not quite linear.
+In practice, we anticipate large profiles to be similar in size to this, but not significantly larger.
+We therefore feel that this is an acceptable result.
+Still, we explore ways to improve this result in \cref{sec:limitations}.
+
+\subsection{Tick Time}
+\label{sec:usage-evaluation:performance:tick}
+Flyte expects the autopilot to tick at a frequency of 10~Hz.
+As such, it must be able to complete a cycle within 100~ms, with as much headroom as possible.
+We use the same four profiles as we used to test the load time.
+The difference being that we now investigate the time it takes for the autopilot to tick.
+We ran the tests multiple times and found that the results were almost equal from run to run.
+We ran nine ticks for the ten state and 56 state profiles, and only three for the three state profiles, where we go through all states.
+
+In \cref{tab:eval-tick-times}, we summarize the minimum, median and maximum lengths of each tick.
+The median time to tick is similar across the board at 27-37 microseconds.
+From these measurements, we find no clear correlation between the tick time and the number of states in the profile.
+This not only leaves plenty of headroom for other processes on the ESP32, but it means that we can comfortably run the autopilot at the required rate of 10~Hz.
+\Cref{fig:eval-tick-times} shows this graphically.
+
+\begin{table}[h]
+    \centering
+    \caption{Minimum, median and maximum tick times for four different-sized profiles measured on an ESP32-S3 chip.}
+    \label{tab:eval-tick-times}
+    \begin{tabularx}{\linewidth}{l >{\raggedleft\arraybackslash}X >{\raggedleft\arraybackslash}X >{\raggedleft\arraybackslash}X}
+        \toprule
+        \textbf{Profile}          & \textbf{Min}  & \textbf{Median} & \textbf{Max}   \\
+        \midrule
+        Three states              & 35 {\textmu}s & 37 {\textmu}s   & 208 {\textmu}s \\
+        Three states with average & 26 {\textmu}s & 27 {\textmu}s   & 148 {\textmu}s \\
+        Ten states                & 14 {\textmu}s & 31 {\textmu}s   & 147 {\textmu}s \\
+        56 states                 & 23 {\textmu}s & 33 {\textmu}s   & 139 {\textmu}s \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{images/eval_tick_times.png}
+    \caption{Minimum, median and maximum tick times for four different-sized profiles measured on an ESP32-S3 chip.}
+    \label{fig:eval-tick-times}
+\end{figure}
+
+Interestingly, the shortest amount of time for any tick comes from the 10 state profile, during the 10th tick.
+This is most likely due to the inputs we gave it not causing a transition in the final tick, so the autopilot was able to complete all actions within 14 microseconds.
+Another point that stands out is the first profile's maximum time to tick.
+Its first tick took 208 microseconds, which is longer than even the biggest profile's maximum time.
+This again has to do with the order in which the tests are executed.
+In the test file, the test for the 3-state profile is defined first.
+Since it is the first to set the autopilot's config, it generates more overhead on its first tick than subsequent tests.
+
+Next, we compare just the two bigger profiles across 9 ticks in \cref{fig:eval-big-tick-times}.
+Overall, it seems that the first tick always takes a similar amount of time.
+This goes for both the small profiles and the larger profiles.
+It is also not related to switches to a different state machine in the first tick, or any transitions.
+
+\begin{figure}[b]
+    \centering
+    \includegraphics[width=\linewidth]{images/eval_big_tick_times.png}
+    \caption{Tick times for two larger profiles measured on an ESP32-S3 chip.}
+    \label{fig:eval-big-tick-times}
+\end{figure}
+
+However, after the initial tick, the time to tick seems to be mostly dependent on the type of action performed during a tick.
+Transitions where the state or even the state machine needs to be switched take longer than \enquote{passive} ticks.
+Overall though, it does not seem like the time to tick is dependent on the number of states in a profile.
+This means that, once the profile is loaded, even large profiles should run just as quickly as smaller ones.
+
+\subsection{Memory Consumption}
+\label{sec:usage-evaluation:performance:memory}
+Our main interest with regard to the memory is the size of the \lst{AutopilotConfig}.
+We again used the same four profiles, and set up a blank demo project that does nothing other than load our four profiles using the \lst{AutopilotLoader}.
+We isolated the config instantiation and loading, and measured the free heap space before and after doing so.
+Our results are illustrated in \cref{fig:eval-memory-consumption}.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{images/eval_memory_consumption.png}
+    \caption{Heap consumption of different-sized profiles measured on an ESP32-S3 chip.}
+    \label{fig:eval-memory-consumption}
+\end{figure}
+
+The three state profile took up roughly 2092 bytes on the heap, the three state profile with average took up 1788 bytes.
+The ten state profile ended up requiring 5416 bytes, and the 56 state profile comes in at 25040 bytes.
+
+Overall, memory consumption scales with the number of states in the active profile.
+For simple three state profiles, the footprint was on the order of a few kilobytes, while more complex profiles with nested states consumed tens of kilobytes.
+
+We see that the size of the \lst{AutopilotConfig} is relatively proportional to the number of states.
+Again, the first profile that is loaded takes up more space in memory than the subsequent one.
+This is unexpected, as we expect the three state profile with averages to be bigger than the one without.
+One would expect the opposite to be the case, since the only difference between them is that one needs to store an \lst{AverageDefinition}.
+This should make the three state profile with average bigger than the plain three state profile.
+The reason for this is unknown to us.
+
+\subsection{Storage}
+\label{sec:usage-evaluation:performance:storage}
+Our \acs{JSON} profiles can get rather large.
+However, \acs{CBOR} massively reduces the size of these profiles and with added compression, they should be even easier to store in the ESP32 flash memory.
+The 56 state profile from the previous section is quite large at 34~KB.
+Once converted to \acs{CBOR}, only about 12~KB remain.
+This is already an impressive reduction down to almost a third of the original.
+When the \acs{CBOR} binary file is compressed with \texttt{gzip}, this drops to an even tinier 1.2~KB, ensuring that it will be possible to store as many profiles on chip as necessary.

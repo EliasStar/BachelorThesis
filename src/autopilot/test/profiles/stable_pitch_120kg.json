@@ -1,0 +1,555 @@
+{
+    "$schema": "../schemas/profile.schema.json",
+    "name": "STABLE PITCH 120kg",
+    "description": "",
+
+    "autopilot": {
+        "averages": {
+            "tws_upwind_avg": { "input": "true_wind_speed", "length": "5min" },
+            "tws_downwind_avg": { "input": "true_wind_speed", "length": "5min" },
+            "speed_avg": { "input": "boat_speed", "length": "5s" }
+        },
+
+        "crew_triggers": [
+            "landing"
+        ],
+
+        "modes": {
+            "standby": {
+                "@init": {
+                    "description": "Reset all outputs to minimize drag.",
+                    "outputs": [
+                        { "output": "foil_rake_leeward", "value": 0 },
+                        { "output": "foil_rake_windward", "value": 0 },
+                        { "output": "rudder_rake_leeward", "value": 0 },
+                        { "output": "rudder_rake_windward", "value": 0 }
+                    ]
+                }
+            },
+            "upwind": [
+                {
+                    "description": "average tws less than 5kts",
+                    "when": { "input": "tws_upwind_avg", "less_than": "5kn" },
+                    "outputs": [
+                        { "output": "foil_rake_leeward", "value": 3.99 },
+                        { "output": "foil_rake_windward", "value": 3.99 },
+                        { "output": "rudder_rake_leeward", "value": 2 },
+                        { "output": "rudder_rake_windward", "value": 2 }
+                    ]
+                },
+                {
+                    "description": "average tws between 5kn and 7kn",
+                    "when": { "input": "tws_upwind_avg", "between": [ "5kn", "7kn" ] },
+                    "states": [
+                        {
+                            "description": "High wind speed and low boat speed -> speedup and minimize drag",
+                            "when": { "input": "speed_avg", "less_than": "13kn" },
+                            "outputs": [
+                                { "output": "foil_rake_leeward", "value": 2.25 },
+                                { "output": "foil_rake_windward", "value": 2.25 },
+                                { "output": "rudder_rake_leeward", "value": 1.5 },
+                                { "output": "rudder_rake_windward", "value": 1.5 }
+                            ]
+                        },
+                        {
+                            "when": { "input": "speed_avg", "greater_equals": "13kn" },
+                            "states": [
+                                {
+                                    "description": "fast and H0 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H0" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 1.4 },
+                                        { "output": "foil_rake_windward", "value": 1.4 },
+                                        { "output": "rudder_rake_leeward", "value": 0.25 },
+                                        { "output": "rudder_rake_windward", "value": 0.25 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H1 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H1" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 0.8 },
+                                        { "output": "foil_rake_windward", "value": 0.8 },
+                                        { "output": "rudder_rake_leeward", "value": 1 },
+                                        { "output": "rudder_rake_windward", "value": 1 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H0 -> lower lift slightly",
+                                    "when": { "input": "hulls_above_water", "is": "H0" },
+                                    "transitions": [
+                                        { "to": "@maneuvers/landing", "when": { "input": "crew_trigger", "is": "landing" } }
+                                    ],
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 0.25 },
+                                        { "output": "foil_rake_windward", "value": 0.25 },
+                                        { "output": "rudder_rake_leeward", "value": 0.75 },
+                                        { "output": "rudder_rake_windward", "value": 0.75 }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "description": "average tws between 7kn and 12kn",
+                    "when": { "input": "tws_upwind_avg", "between": [ "7kn", "12kn" ] },
+                    "states": [
+                        {
+                            "when": { "input": "speed_avg", "less_than": "12kn" },
+                            "description": "low boat speed -> speedup and minimize drag",
+                            "outputs": [
+                                { "output": "foil_rake_leeward", "value": -1 },
+                                { "output": "foil_rake_windward", "value": -1 },
+                                { "output": "rudder_rake_leeward", "value": 1.3 },
+                                { "output": "rudder_rake_windward", "value": 1.3 }
+                            ]
+                        },
+                        {
+                            "when": { "input": "speed_avg", "greater_equals": "12kn" },
+                            "states": [
+                                {
+                                    "description": "fast and H2 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H2" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 2.66 },
+                                        { "output": "foil_rake_windward", "value": 2.66 },
+                                        { "output": "rudder_rake_leeward", "value": 1.5 },
+                                        { "output": "rudder_rake_windward", "value": 1.5 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H1 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H1" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 1.5 },
+                                        { "output": "foil_rake_windward", "value": 1.5 },
+                                        { "output": "rudder_rake_leeward", "value": 1 },
+                                        { "output": "rudder_rake_windward", "value": 1 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H0 -> higher speeds = lower lift",
+                                    "when": { "input": "hulls_above_water", "is": "H0" },
+                                    "transitions": [
+                                        { "to": "@maneuvers/landing", "when": { "input": "crew_trigger", "is": "landing" } }
+                                    ],
+                                    "states": [
+                                        {
+                                            "description": "boat speeds over 24kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "20kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -2 },
+                                                { "output": "foil_rake_windward", "value": -2 },
+                                                { "output": "rudder_rake_leeward", "value": -0.75 },
+                                                { "output": "rudder_rake_windward", "value": -0.75 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 18kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "22kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -1.25 },
+                                                { "output": "foil_rake_windward", "value": -1.25 },
+                                                { "output": "rudder_rake_leeward", "value": -0.1 },
+                                                { "output": "rudder_rake_windward", "value": -0.1 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 15kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "22kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -0.5 },
+                                                { "output": "foil_rake_windward", "value": -0.5 },
+                                                { "output": "rudder_rake_leeward", "value": 0.75 },
+                                                { "output": "rudder_rake_windward", "value": 0.75 }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "description": "average tws between 12kn and 16kn",
+                    "when": { "input": "tws_upwind_avg", "between": [ "12kn", "16kn" ] },
+                    "states": [
+                        {
+                            "when": { "input": "speed_avg", "less_than": "13kn" },
+                            "description": "High wind speed and low boat speed -> speedup and minimize drag",
+                            "outputs": [
+                                { "output": "foil_rake_leeward", "value": 3.5 },
+                                { "output": "foil_rake_windward", "value": 3.5 },
+                                { "output": "rudder_rake_leeward", "value": 1.6 },
+                                { "output": "rudder_rake_windward", "value": 1.6 }
+                            ]
+                        },
+                        {
+                            "when": { "input": "speed_avg", "greater_equals": "13kn" },
+                            "states": [
+                                {
+                                    "description": "fast and H2 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H2" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 0.5 },
+                                        { "output": "foil_rake_windward", "value": 0.5 },
+                                        { "output": "rudder_rake_leeward", "value": 0.25 },
+                                        { "output": "rudder_rake_windward", "value": 0.25 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H1 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H1" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 1 },
+                                        { "output": "foil_rake_windward", "value": 1 },
+                                        { "output": "rudder_rake_leeward", "value": 0.25 },
+                                        { "output": "rudder_rake_windward", "value": 0.25 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H0 -> Higher speed = lower lift",
+                                    "when": { "input": "hulls_above_water", "is": "H0" },
+                                    "transitions": [
+                                        { "to": "@maneuvers/landing", "when": { "input": "crew_trigger", "is": "landing" } }
+                                    ],
+                                    "states": [
+                                        {
+                                            "description": "boat speeds over 24kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "24kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -3 },
+                                                { "output": "foil_rake_windward", "value": -3 },
+                                                { "output": "rudder_rake_leeward", "value": -2 },
+                                                { "output": "rudder_rake_windward", "value": -2 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 22kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "22kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -2.5 },
+                                                { "output": "foil_rake_windward", "value": -2.5 },
+                                                { "output": "rudder_rake_leeward", "value": -2 },
+                                                { "output": "rudder_rake_windward", "value": -2 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 18kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "18kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -1.5 },
+                                                { "output": "foil_rake_windward", "value": -1.5 },
+                                                { "output": "rudder_rake_leeward", "value": -0.8 },
+                                                { "output": "rudder_rake_windward", "value": -0.8 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 12kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "24kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -0.5 },
+                                                { "output": "foil_rake_windward", "value": -0.5 },
+                                                { "output": "rudder_rake_leeward", "value": 0 },
+                                                { "output": "rudder_rake_windward", "value": 0 }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "description": "average tws greater equals 16kn -> survival mode. Usually the rakes are already be around -3 before this.",
+                    "when": { "input": "tws_upwind_avg", "greater_equals": "16kn" },
+                    "outputs": [
+                        { "output": "foil_rake_leeward", "value": -5 },
+                        { "output": "foil_rake_windward", "value": -5 },
+                        { "output": "rudder_rake_leeward", "value": -5 },
+                        { "output": "rudder_rake_windward", "value": -5 }
+                    ]
+                }
+            ],
+            "downwind": [
+                {
+                    "description": "average tws less than 5kts",
+                    "when": { "input": "tws_downwind_avg", "less_than": "5kn" },
+                    "outputs": [
+                        { "output": "foil_rake_leeward", "value": 3.99 },
+                        { "output": "foil_rake_windward", "value": 3.99 },
+                        { "output": "rudder_rake_leeward", "value": 2 },
+                        { "output": "rudder_rake_windward", "value": 2 }
+                    ]
+                },
+                {
+                    "description": "average tws between 5kn and 7kn",
+                    "when": { "input": "tws_downwind_avg", "between": [ "5kn", "7kn" ] },
+                    "states": [
+                        {
+                            "description": "High wind speed and low boat speed -> speedup and minimize drag",
+                            "when": { "input": "speed_avg", "less_than": "13kn" },
+                            "outputs": [
+                                { "output": "foil_rake_leeward", "value": 2.25 },
+                                { "output": "foil_rake_windward", "value": 2.25 },
+                                { "output": "rudder_rake_leeward", "value": 1.5 },
+                                { "output": "rudder_rake_windward", "value": 1.5 }
+                            ]
+                        },
+                        {
+                            "when": { "input": "speed_avg", "greater_equals": "13kn" },
+                            "states": [
+                                {
+                                    "description": "fast and H0 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H0" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 1.4 },
+                                        { "output": "foil_rake_windward", "value": 1.4 },
+                                        { "output": "rudder_rake_leeward", "value": 0.25 },
+                                        { "output": "rudder_rake_windward", "value": 0.25 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H1 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H1" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 0.8 },
+                                        { "output": "foil_rake_windward", "value": 0.8 },
+                                        { "output": "rudder_rake_leeward", "value": 1 },
+                                        { "output": "rudder_rake_windward", "value": 1 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H0 -> lower lift slightly",
+                                    "when": { "input": "hulls_above_water", "is": "H0" },
+                                    "transitions": [
+                                        { "to": "@maneuvers/landing", "when": { "input": "crew_trigger", "is": "landing" } }
+                                    ],
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 0.25 },
+                                        { "output": "foil_rake_windward", "value": 0.25 },
+                                        { "output": "rudder_rake_leeward", "value": 0.75 },
+                                        { "output": "rudder_rake_windward", "value": 0.75 }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "description": "average tws between 7kn and 12kn",
+                    "when": { "input": "tws_downwind_avg", "between": [ "7kn", "12kn" ] },
+                    "states": [
+                        {
+                            "when": { "input": "speed_avg", "less_than": "12kn" },
+                            "description": "low boat speed -> speedup and minimize drag",
+                            "outputs": [
+                                { "output": "foil_rake_leeward", "value": -1 },
+                                { "output": "foil_rake_windward", "value": -1 },
+                                { "output": "rudder_rake_leeward", "value": 1.3 },
+                                { "output": "rudder_rake_windward", "value": 1.3 }
+                            ]
+                        },
+                        {
+                            "when": { "input": "speed_avg", "greater_equals": "12kn" },
+                            "states": [
+                                {
+                                    "description": "fast and H2 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H2" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 2.66 },
+                                        { "output": "foil_rake_windward", "value": 2.66 },
+                                        { "output": "rudder_rake_leeward", "value": 1.5 },
+                                        { "output": "rudder_rake_windward", "value": 1.5 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H1 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H1" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 1.5 },
+                                        { "output": "foil_rake_windward", "value": 1.5 },
+                                        { "output": "rudder_rake_leeward", "value": 1 },
+                                        { "output": "rudder_rake_windward", "value": 1 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H0 -> higher speeds = lower lift",
+                                    "when": { "input": "hulls_above_water", "is": "H0" },
+                                    "transitions": [
+                                        { "to": "@maneuvers/landing", "when": { "input": "crew_trigger", "is": "landing" } }
+                                    ],
+                                    "states": [
+                                        {
+                                            "description": "boat speeds over 24kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "20kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -2 },
+                                                { "output": "foil_rake_windward", "value": -2 },
+                                                { "output": "rudder_rake_leeward", "value": -0.75 },
+                                                { "output": "rudder_rake_windward", "value": -0.75 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 18kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "22kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -1.25 },
+                                                { "output": "foil_rake_windward", "value": -1.25 },
+                                                { "output": "rudder_rake_leeward", "value": -0.1 },
+                                                { "output": "rudder_rake_windward", "value": -0.1 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 15kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "22kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -0.5 },
+                                                { "output": "foil_rake_windward", "value": -0.5 },
+                                                { "output": "rudder_rake_leeward", "value": 0.75 },
+                                                { "output": "rudder_rake_windward", "value": 0.75 }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "description": "average tws between 12kn and 16kn",
+                    "when": { "input": "tws_downwind_avg", "between": [ "12kn", "16kn" ] },
+                    "states": [
+                        {
+                            "when": { "input": "speed_avg", "less_than": "13kn" },
+                            "description": "High wind speed and low boat speed -> speedup and minimize drag",
+                            "outputs": [
+                                { "output": "foil_rake_leeward", "value": 3.5 },
+                                { "output": "foil_rake_windward", "value": 3.5 },
+                                { "output": "rudder_rake_leeward", "value": 1.6 },
+                                { "output": "rudder_rake_windward", "value": 1.6 }
+                            ]
+                        },
+                        {
+                            "when": { "input": "speed_avg", "greater_equals": "13kn" },
+                            "states": [
+                                {
+                                    "description": "fast and H2 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H2" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 0.5 },
+                                        { "output": "foil_rake_windward", "value": 0.5 },
+                                        { "output": "rudder_rake_leeward", "value": 0.25 },
+                                        { "output": "rudder_rake_windward", "value": 0.25 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H1 -> more lift",
+                                    "when": { "input": "hulls_above_water", "is": "H1" },
+                                    "outputs": [
+                                        { "output": "foil_rake_leeward", "value": 1 },
+                                        { "output": "foil_rake_windward", "value": 1 },
+                                        { "output": "rudder_rake_leeward", "value": 0.25 },
+                                        { "output": "rudder_rake_windward", "value": 0.25 }
+                                    ]
+                                },
+                                {
+                                    "description": "fast and H0 -> Higher speed = lower lift",
+                                    "when": { "input": "hulls_above_water", "is": "H0" },
+                                    "transitions": [
+                                        { "to": "@maneuvers/landing", "when": { "input": "crew_trigger", "is": "landing" } }
+                                    ],
+                                    "states": [
+                                        {
+                                            "description": "boat speeds over 24kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "24kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -3 },
+                                                { "output": "foil_rake_windward", "value": -3 },
+                                                { "output": "rudder_rake_leeward", "value": -2 },
+                                                { "output": "rudder_rake_windward", "value": -2 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 22kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "22kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -2.5 },
+                                                { "output": "foil_rake_windward", "value": -2.5 },
+                                                { "output": "rudder_rake_leeward", "value": -2 },
+                                                { "output": "rudder_rake_windward", "value": -2 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 18kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "18kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -1.5 },
+                                                { "output": "foil_rake_windward", "value": -1.5 },
+                                                { "output": "rudder_rake_leeward", "value": -0.8 },
+                                                { "output": "rudder_rake_windward", "value": -0.8 }
+                                            ]
+                                        },
+                                        {
+                                            "description": "boat speeds over 12kn",
+                                            "when": { "input": "speed_avg", "greater_equals": "24kn" },
+                                            "outputs": [
+                                                { "output": "foil_rake_leeward", "value": -0.5 },
+                                                { "output": "foil_rake_windward", "value": -0.5 },
+                                                { "output": "rudder_rake_leeward", "value": 0 },
+                                                { "output": "rudder_rake_windward", "value": 0 }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "description": "average tws greater equals 16kn -> survival mode. Usually the rakes are already be around -3 before this.",
+                    "when": { "input": "tws_downwind_avg", "greater_equals": "16kn" },
+                    "outputs": [
+                        { "output": "foil_rake_leeward", "value": -5 },
+                        { "output": "foil_rake_windward", "value": -5 },
+                        { "output": "rudder_rake_leeward", "value": -5 },
+                        { "output": "rudder_rake_windward", "value": -5 }
+                    ]
+                }
+            ],
+            "maneuvers": {
+                "landing": {
+                    "description": "",
+                    "states": [
+                        {
+                            "description": "Landing from H0",
+                            "when": { "input": "hulls_above_water", "is": "H0" },
+                            "outputs": [
+                                { "output": "foil_rake_leeward", "value": -5 },
+                                { "output": "foil_rake_windward", "value": -5 },
+                                { "output": "rudder_rake_leeward", "value": -5 },
+                                { "output": "rudder_rake_windward", "value": -5 }
+                            ]
+                        },
+                        {
+                            "description": "Landing from H1",
+                            "when": { "input": "hulls_above_water", "is": "H1" },
+                            "outputs": [
+                                { "output": "foil_rake_leeward", "value": -4 },
+                                { "output": "foil_rake_windward", "value": -4 },
+                                { "output": "rudder_rake_leeward", "value": -4 },
+                                { "output": "rudder_rake_windward", "value": -4 }
+                            ]
+                        },
+                        {
+                            "description": "Return once in H2",
+                            "when": { "input": "hulls_above_water", "is": "H2" },
+                            "transitions": [ { "to": "@auto" } ]
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

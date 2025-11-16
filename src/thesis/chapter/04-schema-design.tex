@@ -1,0 +1,511 @@
+\cleardoubleoddpage
+
+\chapter{Schema Design}
+\label{sec:schema-design}
+A schema provides a machine-checkable contract between profile authors, code editors, \acs{GUI}, and the autopilot loader.
+When used correctly, it should ensure that malformed profiles are caught early.
+In this chapter, we will discuss our process and considerations while designing the schema for the autopilot.
+We will be discussing what kinds of inputs the autopilots will be receiving, and what outputs will be generated.
+Based on this, we can design a schema for a profile with the necessary capabilities.
+
+
+
+\section{Numerical and Categorical Data}
+\label{sec:schema-design:data}
+In our project, we mainly differentiate between two types of values: numerical and categorical values.
+This section explains why we treat these two kinds of data differently.
+In short, the distinction is fundamental as it dictates which mathematical relations are valid operators on such values.
+Numerical values can be compared with ranges, while categorical values are only checked for equality.
+The schema checks for the type of each field, and verifies that every comparison uses a compatible operator.
+This avoids mistakes like trying to check if \texttt{upwind} is greater than \texttt{downwind}, or checking two floating-point numbers for exact equality.
+
+Numerical values are data that represent some measurable quantity.
+They are therefore also called \textit{quantitative values}.
+Numerical values can be ordered, added, subtracted, or otherwise used in mathematical operations.
+They take values from an interval of the real numbers, which means that they are uncountable, and could theoretically be infinitely precise.
+Typical examples for Flyte are the sensor readings for wind speed (m/s), pitch (°) or heave (m).
+Because they are uncountable, it makes little sense to check for equality, since floating-point measurements are subject to noise, sensor quantization and numerical round-off.
+Instead, the autopilot operates on range comparisons.
+We only want to check if a value is \enquote{less than}, \enquote{greater or equal}, or \enquote{between} some value(s).
+
+In contrast, categorical data, also called \textit{qualitative data}, classify data into distinct groups or labels.
+Arithmetic operations are not meaningful here.
+Instead, categorical data analysis often relies on frequencies and proportions.
+However, for our autopilot, we only check for equality, i.e., \enquote{equals} and \enquote{not equals}.
+Examples include for categorical data used in our autopilot are \acs{POS} (\texttt{upwind} and \texttt{downwind}), boat sides (\texttt{starboard} and \texttt{port}) or \enquote{hulls above water} (\texttt{H0}, \texttt{H1}, \texttt{H2}).
+
+
+
+\section{Categorical Inputs}
+\label{sec:schema-design:categorical}
+Now that we have explained the two data types, we will give a short overview of the categorical inputs the system actually uses.
+It is possible for some sensors to generate categorical values directly, such as \enquote{in water} versus \enquote{out of water}.
+In Flyte however, every categorical input is derived by the external system from numeric sensor data.
+
+\subsection{Point of Sail}
+\label{sec:schema-design:categorical:pos}
+\texttt{point\_of\_sail} can either be \texttt{upwind} or \texttt{downwind}.
+This is already calculated by Flyte based on the true wind angle, and by extension the anemometer that captures the apparent wind angle.
+The autopilot benefits from this by not having to determine the \acs{POS} by itself.
+
+As long as we have a true wind angle between 0° and 90° (or 0° and -90°), Flyte considers it as \texttt{upwind}.
+Outside these angles, it is considered \texttt{downwind}.
+These two modes make up the two mandatory top-level state machines of our schema, since this is a differentiation that every sailor will most likely need to create a useful profile.
+
+\subsection{Windward and Leeward Side}
+\label{sec:schema-design:categorical:windward}
+\texttt{windward\_side} is a simple flag given by the external system indicating whether the windward of the boat is the \texttt{starboard} or \texttt{port} side of the boat.
+It is also derived from the apparent wind angle.
+For an angle above 0° and less than 180°, the windward side is the port side of the boat.
+Similarly, the starboard side of the boat is the windward side if the apparent wind angle is above -180° under 0°.
+
+\texttt{leeward\_side} is always the opposite of the windward side.
+We can compute it automatically by inverting the windward flag.
+However, we still expose it as a separate field, as it can improve the semantic meaning of conditions.
+
+\subsection{Hulls Above Water}
+\label{sec:schema-design:categorical:hulls}
+\texttt{hulls\_above\_water} is supplied by the external system as either \texttt{H0}, \texttt{H1}, or \texttt{H2}.
+That is, the boat can have zero, one, or two hulls above the waterline.
+Exposing the hull count as a simple enum like this makes profile creation easier.
+Flyte determines how many hulls are in the air through a combination of the heave and roll of the boat.
+There is no need to distinguish between the left or right hull being in the air in \texttt{H1}, as the windward hull is always lifted first.
+
+\subsection{Crew Triggers}
+\label{sec:schema-design:categorical:crew}
+\texttt{crew\_trigger} is different from the other categorical inputs.
+Rather than being a direct derivative of sensor values, they are user-initiated events sent by the Flyte remote control to the on-board computer.
+The remote buttons can be mapped to custom trigger names, such as \texttt{initiate-landing} or \texttt{survival-mode}.
+These triggers must also be defined in the autopilot configuration before they can be used in the profile.
+There is also the implicitly defined crew trigger \texttt{none}, representing no button being pressed.
+
+By mapping triggers to specific \acs{FSM} transitions, sailors can command the boat to enter a desired state at the exact moment they intend to act.
+For example, experienced sailors might want to prepare certain rake settings \textit{before} they execute a tack maneuver, without having to wait for the autopilot to detect the maneuver through its sensors.
+As such, they could define a \texttt{initiate-tack} maneuver that triggers a transition to states dedicated to a tacking maneuver.
+The crew can plan the maneuver and actuate a foil trim before any sensor-based input values would normally trigger a transition.
+This can also make safety-critical behavior easier to implement.
+For example, a \texttt{survival-mode} trigger can make the autopilot immediately reduce lift and stabilize the vessel, giving the crew time to respond manually.
+
+
+
+\section{Numerical Inputs}
+\label{sec:schema-design:numerical}
+Numeric inputs are the other type of input our autopilot can use.
+They can be the true sensor values themselves or pre-processed by the external system some way, as long as the outcome is a floating point number.
+Most numeric values that come from Flyte first have a very short moving average calculated, or are derived from multiple sensor values.
+
+\subsection{Direction and Speed}
+\label{sec:schema-design:numerical:direction}
+\texttt{heading} is the compass direction in which the bow points.
+It is given in degrees from 0° to 359° where 0° represents north, 90° east, 180° south and 270° west.
+For Flyte, it is measured using a magnetometer.
+
+Furthermore, \texttt{course\_over\_ground} is the actual compass direction of progress of the boat.
+This is measured between two points, and with respect to the surface of the earth.
+The heading may differ from the \acf{COG} due to the effects of wind, tide and currents.
+Given also in degrees from 0° to 359°, the values for the cardinal direction are equal to the ones for heading.
+It is measured using a \acs{GPS} chip.
+
+Then there is \texttt{speed\_over\_ground}, which is the actual speed of a vessel relative to the surface of the earth.
+This differs from the boat speed, as wind and currents may influence the amount of ground covered.
+Flyte also measures this using a \acs{GPS} chip, and in meters per second.
+
+Finally, we have \texttt{boat\_speed}.
+In this project, we define it as the component of \acs{SOG} in the direction of the heading.
+Due to wind and currents the heading and \acs{COG} do not always align.
+Similar to \acs{VMG}, boat speed can be calculated by projecting the \acs{SOG} onto the heading direction.
+If we denote the angle difference between \acs{COG} and heading as $\theta$, then the boat speed $v_{\text{boat}}$ is given by:
+$$
+    v_{\text{boat}} = \mathrm{\acs{SOG}} \cdot \cos(\theta)
+$$
+
+\subsection{Apparent and True Wind}
+\label{sec:schema-design:numerical:aw}
+\texttt{apparent\_wind\_angle} is the wind angle experienced on a moving boat, which is always a combination of the true wind and the wind created by the boat moving.
+In the case of Flyte, it is measured using an anemometer at the top of the mast.
+The \acf{AWA} is given in degrees from -180° to 179°, where 0° is the direction the boat is facing.
+Similarly, \texttt{apparent\_wind\_speed} is the wind speed experienced on a moving boat.
+It is also a combination of the true wind and the wind created by the boat moving and measured by the anemometer.
+The \acf{AWS} is given in meters per second and always positive.
+
+\texttt{true\_wind\_angle} is the angle between the heading and the direction from which the actual, ambient wind is coming.
+The \acf{TWA} is given in degrees from -180° to 179°, where 0° is the direction the boat is facing.
+Likewise, \texttt{true\_wind\_speed} is, as the name says, the true speed of the wind, i.e., without including for boat movement.
+The \acf{TWS} is also given in meters per second.
+When sailing downwind, the \acs{AWS} is expected to be lower than the \acs{TWS}, since the apparent wind and true wind cancel each other out to some degree.
+Contrarily, when sailing upwind, the \acs{AWS} will usually be greater than the \acs{TWS}.
+
+True wind cannot be measured on a moving boat, because the movement adds a component of wind that is opposite to its heading~\cite{bib:shawn1999establishingmoretruth}.
+Measuring would require stationary sensors outside the boat.
+Thus, it needs to be calculated based on \acs{AWA}, \acs{AWS}, and boat speed.
+To do so, we must think of the apparent wind, true wind, and wind generated by boat movement as a vector whose polar coordinates are the wind speed as magnitude and wind angle as direction.
+Then we can denote the apparent wind as a combination of true wind and boat wind:
+$$
+    W_{\text{apparent}} = W_{\text{true}} + W_{\text{boat}}
+$$
+
+We can calculate the apparent wind vector by converting the polar coordinates (\acs{AWS} and \acs{AWA}) to the Cartesian coordinates.
+Accordingly, the wind generated by the boat movement is calculated using \acs{SOG} and \acs{COG}.
+However, we have to negate \acs{SOG}, as the wind always blows against the direction of travel:
+$$
+    W_{\text{apparent}} = \left[\begin{matrix}
+            \mathrm{\acs{AWS}} \cdot \cos(\mathrm{\acs{AWA}}) \\
+            \mathrm{\acs{AWS}} \cdot \sin(\mathrm{\acs{AWA}})
+        \end{matrix}\right],
+    \quad
+    W_{\text{boat}} = \left[\begin{matrix}
+            - \mathrm{\acs{SOG}} \cdot \cos(\mathrm{\acs{COG}}) \\
+            - \mathrm{\acs{SOG}} \cdot \sin(\mathrm{\acs{COG}})
+        \end{matrix}\right]
+$$
+
+After calculating $W_{\text{true}}$ by rearranging the first equation we can extract \acs{TWA} and \acs{TWS} by converting back to polar coordinates:
+$$
+    \boxed{
+        \begin{aligned}
+            \mathrm{\acs{TWS}} & = \lVert W_{\text{true}} \rVert                              \\
+            \mathrm{\acs{TWA}} & = \operatorname{atan2}(W_{\text{true},y}, W_{\text{true},x})
+        \end{aligned}
+    }
+$$
+
+\subsection{Pitch and Roll}
+\label{sec:schema-design:numerical:pitch-roll}
+Both \texttt{pitch} and \texttt{roll} are measured in degrees from -180° to 179°.
+For pitch, a downwards tilt of the bow is negative, and an upwards tilt is positive.
+As for roll, a positive value lifts the left hull and lowers the right hull.
+A negative value would mean the left hull is lowered, and the right hull is lifted.
+For Flyte, it is measured using an accelerometer and gyroscope sensor.
+
+\subsection{Mast Rotation}
+\label{sec:schema-design:numerical:mast}
+The \texttt{mast\_angle} is the angle that the mast has been rotated to.
+Measured in degrees, where a negative angle is a rotation in the port direction, and a positive angle towards starboard.
+It is measured using a hall sensor and a magnet on the mast.
+Flyte allows for a mast angle of up to 90 degrees in each direction, the range is therefore -90° to 90°.
+
+\subsection{Custom Averages}
+\label{sec:schema-design:numerical:avg}
+Along with the inputs mentioned above, we want to give sailors a way to define custom-length moving averages of existing inputs to tweak the autopilot's behavior.
+To do this, we made it possible to define a named average (e.g., \texttt{long\_speed\_avg}) based on an existing numerical input (e.g., \texttt{boat\_speed}), and a time length (e.g., \texttt{5min}).
+Such averages can then be used alongside or in place of the pre-defined numerical inputs.
+As a result, \texttt{long\_speed\_avg} could be used as a numerical input for conditions, that smooths out short-time fluctuations in the underlying input.
+
+
+
+\section{Numerical Outputs}
+\label{sec:schema-design:output}
+With the inputs covered, we can discuss the outputs that we want to set for each state.
+Currently, our schema only handles numerical outputs.
+While categorical outputs would be straight forward to implement, Flyte currently has no use for them.
+As a result, they have not been implemented for now.
+If in the future other manufacturers require categorical outputs, we would need to extend the schema to allow output values without numbers.
+Furthermore, we would have to make changes to the internal data structure used in the autopilot source code to accommodate for those values as well.
+
+\subsection{Rudder and Foil Rakes}
+\label{sec:schema-design:output:rakes}
+The foil and rudder rakes are the angles that the foils and rudders are tilted forwards or backwards, i.e. their angle of attack to the water.
+This changes the amount of lift generated on each side.
+Flyte controls them with a motor on each foil and rudder.
+The angles are given in degrees.
+
+For Flyte, the rudder rakes can range from -6° to +6°.
+A positive value is an upwards tilt, creating lift.
+Vice versa, a negative value creates downforce.
+The foil rake angles are slightly more limited, ranging from -2° to +4°.
+
+Nearly all trims depend on windward side and get mirrored accordingly when a tack or jibe happens, i.e., the windward side changes to the other boat side.
+Consequently, we define the four outputs relative to the wind side instead of the boat side: \texttt{rudder\_rake\_windward}, \texttt{rudder\_rake\_leeward}, \texttt{foil\_rake\_windward}, and \texttt{foil\_rake\_leeward}.
+If we used port and starboard instead, the designer would need to manually track the current windward side and duplicate many states for both cases, thus dramatically increasing profile size and cognitive load.
+By always thinking in terms of \enquote{facing the wind} or \enquote{away from the wind}, the same set of rules applies regardless of the course.
+
+\subsection{Post-Processing}
+\label{sec:schema-design:output:post-processing}
+After our autopilot produces the outputs that were defined in the profile, the external system may have to apply a number of post-processing steps.
+
+For one, the wind relative outputs will have to be translated into boat-relative outputs to correctly control the rake actuators.
+For example, the system receives an angle of 2° for \texttt{rudder-rake-windward}.
+It then needs to use the current value for the windward side (either \texttt{port} or \texttt{starboard}) to determine which actuator it has to control.
+
+Then there is the issue of how the actuators should react to new outputs.
+The external system may decide to cancel the motor movement from a previous output and move to the new position right away.
+Another option is to interpolate smoothly between the old and new values.
+This can lead to one smooth motion rather than a sudden switches from one position to the other, especially if the value changes frequently.
+
+However, which one of these methods is used is completely up to boat manufacturer.
+Hence, the handling of outputs is irrelevant for our schema and profiles.
+The outputs of our profiles can therefore remain simple numeric values.
+
+
+
+\section{Profile Parameters}
+\label{sec:schema-design:parameters}
+Some parameters in our state space are constant during a sailing session, while others are dynamic.
+Parameters that do not change while sailing can be addressed by switching out one profile for another, while those that do must be representable inside a profile.
+In this section we will describe the two different kinds of parameters, how we handle them in the schema and give examples for each.
+
+\subsection{Constant Parameters}
+\label{sec:schema-design:parameters:constant}
+Constant parameters remain the same for the entire duration of a sailing session.
+This means we can design the schema such that profiles are separated by their constant parameters.
+Some examples of the constant parameters that we considered are crew weight, or a preference for H2, H1, or H0 sailing.
+Others include goals of optimizing VMG, stability, or power consumption.
+
+Because these parameters are fixed for a session, they can be baked into the profile.
+Suppose you normally sail alone with a total crew weight of 70~kg, and have a profile that is optimized for this.
+When you add a second person, the total crew weight rises to 120~kg.
+To account for this, the sailor can simply make a new 120kg-optimized profile, which can largely be copied over from the 70kg-optimized one.
+They can then make changes the rake settings to account for the heavier crew to, for example, create more lift than before.
+
+This is much more convenient than encoding multiple weights in one profile.
+It would add too much complexity to profiles, making them harder to read and more expensive to load.
+Flyte already supports on-board profile switching, so the simplest solution is to switch to a different profile rather than encoding many special circumstances in one profile.
+
+\subsection{Dynamic Parameters}
+\label{sec:schema-design:parameters:dynamic}
+Dynamic parameters are those that change throughout a sailing session.
+These are things like the \acs{POS}, wind speeds, boat speeds, maneuvers, and more.
+Since profiles are already separated by their constant parameters, the dynamic parameters are the ones we aim to explicitly address within a profile.
+More specifically, we want these to be handled by the autopilot automatically while sailing, rather than handling them by switching profiles.
+
+There are two dynamic parameters that we want to have in every profile: \acs{POS} and maneuvers.
+We need \acs{POS} because the boat behaves very differently based on whether we are sailing upwind or downwind.
+This calls for two separate state machines, which we make mandatory in our schema.
+This clearly separates one sailing mode from the other.
+Maneuvers, on the other hand, can be anything from handling a tack or a jibe to initiating a landing.
+These are often reusable and find use in both upwind and downwind sailing.
+Since this requires defining state machines that are independent of \texttt{upwind} and \texttt{downwind}, these also get their own section in the profile.
+
+Then there are dynamic parameters that can be handled inside the state machine itself, such as flight phases.
+For example acceleration, takeoff, flight, and landing.
+Usually, different behavior will be necessary depending on whether the boat is going upwind or downwind.
+Each phase can be represented as a state.
+Another example is lulls and puffs.
+The outputs for sudden strong or weak winds can also be easily represented by a state.
+As such, we do not need additional sections just for defining these.
+
+
+
+\section{Schema Implementation}
+\label{sec:schema-design:implementation}
+To avoid repetition and allow for an easy extension of the categorical inputs, outputs and profiles, the overall schema is decomposed into several nested sub-schemas.
+In the proceeding sections we will go through these in more detail in order of increasing abstraction.
+This way, we can incrementally build up to the top level schema.
+
+\subsection{Inputs and Outputs}
+\label{sec:schema-design:implementation:io}
+In our schema, we have a couple of sub-schemas dedicated to enumerating the string names of input and outputs that we get from the external system.
+By separating them it is easier for other boat manufacturers to amend them in the future.
+Currently, there are three: one for categorical inputs, one for numerical inputs, and one for numeric outputs.
+Should there be a need for categorical outputs in the future, another sub-schema could be added.
+Some examples are \texttt{point\_of\_sail} and \texttt{crew\_trigger} for categorical inputs, \texttt{heading} or \texttt{boat\_speed} for numerical inputs, and finally \texttt{foil\_rake\_windward} and \texttt{rudder\_rake\_leeward} for the numerical outputs.
+All the inputs and outputs listed in the enumerations have been addressed in the previous sections.
+
+\subsection{Numerical Values}
+\label{sec:schema-design:implementation:values}
+The sub-schema for numerical values simply represents a floating point value with an optional unit.
+There are a couple of different representations that this schema allows.
+It can be a simple number (in a default unit), a string with specified unit, or a structured object.
+All of these forms can be used interchangeably wherever numeric values are required in the schema.
+
+As a simple number, the loader will infer the unit from the numerical input the value is used with.
+For example, if we use a \texttt{boat\_speed} value of 3.5 in the profile, the loader will interpret this as 3.5~m/s.
+The default unit is always metric.
+
+Then, there is the string representation, which must follow a specific pattern.
+We introduced this representation to help with the readability and conciseness of the profile.
+It takes a string that represents a floating point number (with an optional prepended + or -), and a unit such as \texttt{kn}, or \texttt{cm}.
+Using this representation, we can use values such as \texttt{12kn}, \texttt{-0.6deg}.
+
+Finally, there is the structured value and unit representation.
+Instead of a plain number or string, we can supply an object with a value and a unit key.
+The value must be a number, the unit a string, for example, \lst{\{ "value": -0.6, "unit": "deg" \}}.
+
+It is important to note that the schema does not check if the unit matches the numerical input.
+This is only done at load time.
+In the loader, we also support different representations of each unit.
+For example, an angle can be expressed as \texttt{deg}, \texttt{degrees}, \texttt{rad} etc. or a speed as \texttt{m/s}, \texttt{km/h}, \texttt{kn}, \texttt{kt}, etc.
+
+\subsection{Conditions}
+\label{sec:schema-design:implementation:conditions}
+In our schema, a condition is an expression that evaluates to either true or false.
+They can express propositions like \enquote{boat speed less than 3~kn} or \enquote{boat speed between 3kn and 5kn, or hulls above water is H0}.
+This is made possible by nestable conditions.
+Each condition is either an atomic proposition, a conjunction of other conditions or disjunction of other conditions.
+Thus, we can create any logical combination using the following operators as keys.\\
+
+First, we have the checks for \textit{equality}, \texttt{is} and its negation \texttt{is\_not}, which compare categorical inputs and values.
+The first condition of \cref{lst:conditions} is true as long as at least one hull is in the air.
+Then there are the \textit{inequalities}.
+We provide \texttt{less\_than} and \texttt{greater\_equals} so that continuous boundaries between value ranges can be easily defined.
+There is also the \texttt{between} operator to quickly define a range.
+These operators of course can only be used with numerical values.
+The next two examples of \cref{lst:conditions} are such conditions.
+The first example is true when the boat speed is greater or equal to 12 knots.
+The second example is true when the apparent wind speed is greater or equal to 3~m/s and less than 4~m/s.
+
+Finally, we have the logical operators.
+These properties take two or more other conditions, which can be any of the above, or other logical connectives.
+The last example in \cref{lst:conditions} shows a disjunction of two simple conditions.
+An \texttt{and} condition can be used in the exact same way.
+However, unlike \texttt{or} conditions, conjunctive conditions can also be represented by a simple array.
+\\
+\begin{lstlisting}[label=lst:conditions, caption=Examples of different condition types.]
+{ "input": "hulls_above_water", "is_not": "H0" } // categorical
+{ "input": "boat_speed", "greater_equals": "12kn" } // numerical
+{ "input": "apparent_wind_speed", "between": ["3m/s", "4m/s"] } // between
+{ // logical / compound
+	"or": [
+		{ "input": "boat_speed", "greater_equals": "15kn" },
+		{ "input": "hulls_above_water", "is": "H2" },
+	]
+}
+\end{lstlisting}
+
+\subsection{States, Outputs and Transitions}
+\label{sec:schema-design:implementation:states}
+Every state must have at least one of the following: transitions, outputs or substates.
+They can also have optional descriptions, making it easier to note the purpose of a state.
+For the states, we implemented two different types to make creating profiles easier.
+We call them \enquote{named} and \enquote{unnamed} states for reasons that we elaborate in this subsection.
+Both of these can have a \texttt{states} key where they can define another nested state machine layer.
+Each layer can only contain one type of states, so we also call them \enquote{named} and \enquote{unnamed} layers.
+
+All transitions of a state are stored in an array.
+Each transition must have a \texttt{to} key and an optional \texttt{when} key to define the transition target and condition, as shown in \cref{lst:transitions-array}.
+Transition targets can be named states in the same layer, maneuvers or an automatically chosen mode.
+If we transition to a maneuver, the maneuver name has to be prepended with \texttt{@maneuvers/}.
+Similarly, transitions going from maneuvers back into the \acs{POS} modes must use the target \texttt{@auto}.
+\\
+\begin{lstlisting}[label=lst:transitions-array, caption={Array of two transitions, one of which has no condition attached.}]
+[
+    { "to": "@maneuvers/landing",
+      "when": { "input": "crew_trigger", "is": "landing" } },
+    { "to": "@maneuvers/always-taken" }
+]
+\end{lstlisting}
+
+The outputs of a state are also stored in an array.
+Outputs are defined using objects with two mandatory keys.
+First the output name is needed and second the numerical output value.
+Third, an optional \texttt{relative} flag can be set.
+This makes it so instead of overwriting the output value(s) of the parent state, the new output value gets added.
+The example \cref{lst:outputs-array} shows an array of two outputs, with values in degrees and the second being relative.
+If the parent state had set those two outputs to -1°, the first would not change, while the second would get set to -3°.
+\\
+\begin{lstlisting}[label=lst:outputs-array, caption={Array of two outputs, one of which is relative.}]
+[
+    { "output": "foil_rake_leeward", "value": -1 },
+    { "output": "foil_rake_windward", "value": -2, "relative": true }
+]
+\end{lstlisting}
+
+A state machine with named states is defined as an object with multiple keys.
+The keys can be chosen by the profile designer and represent the unique name of the state associated with that key.
+For example, in the named layer shown in \cref{lst:named-states} we have two states: \texttt{@init} and \texttt{my\_state}.
+The initial state called \texttt{@init} is mandatory.
+Transitions between these named states also have to be defined explicitly, for example from the initial state to \texttt{my\_state}.
+
+In comparison, unnamed states work slightly differently.
+They are defined as an array of at least one state object, where implicit transitions between unnamed states are given by \texttt{when} conditions.
+\Cref{lst:unnamed-states} shows an array of unnamed states, where the first one is chosen whenever the boat speed is under 4~kn.
+Similarly, the second one is chosen when the boat speed is greater or equal to 4~kn.
+The first state in the array where the \texttt{when} condition holds is chosen as the active state each tick.
+This means that, if two \texttt{when} conditions are true, only the first defined one is used.\\
+
+\begin{lstlisting}[float=b!, label=lst:named-states, caption=Layer of two named states.]
+{
+    "@init": {
+        "transitions": [ { "to": "my_state",
+            "when": { "input": "windward_side", "is": "port" } } ],
+        "outputs": [ /* ... */ ]
+        "states": [ /* array of unnamed substates */ ]
+    },
+    "my_state": {
+        "description": "description for this state",
+        "transitions": [ { "to": "@init",
+            "when": { "input": "windward_side", "is": "starboard" } } ],
+        "outputs": [ /* ... */ ],
+        "states": { /* map of named substates */ }
+    }
+}
+\end{lstlisting}
+
+\begin{lstlisting}[float=b!, label=lst:unnamed-states, caption=Layer of two unnamed states.]
+[
+    {
+        "description": "a description for this state",
+        "when": {"input": "boat_speed", "less_than": "4kn"},
+        "outputs": { /* ... */ },
+        "states": [ /* array of unnamed substates */ ]
+    },
+    {
+        "when": {"input": "boat_speed", "greater_equals": "4kn"},
+        "transitions": [ { "to": "@auto",
+            "when": { "input": "point_of_sail", "is": "upwind" } } ],
+        "outputs": [ /* ... */ ],
+        "states": { /* map of named substates */ }
+    }
+]
+\end{lstlisting}
+
+\subsection{Autopilot}
+\label{sec:schema-design:implementation:autopilot}
+The autopilot schema declares all the parts of a profile relevant to the autopilot.
+It is split up into three keys, as shown in \cref{lst:autopilot-map}, although only the \texttt{modes} key is required.
+\\
+\begin{lstlisting}[label=lst:autopilot-map, caption=Autopilot object with all possible keys.]
+{
+    "averages": {
+        "tws_upwind_avg": { "input": "true_wind_speed", "length": "5min" },
+        "speed_avg": { "input": "boat_speed", "length": "5s" }
+    },
+    "crew_triggers": [ "tack", "jibe", "land" ],
+    "modes": { /* ... */ },
+}
+\end{lstlisting}
+
+First, there is the \texttt{averages} key.
+The averages must be defined as an object, but the keys can be user-defined as long as they follow a specific pattern.
+In \cref{lst:autopilot-map} we have defined two, called \texttt{tws\_upwind\_avg} and \texttt{speed\_avg}.
+Each of these represents an average, where the profile designer must choose the numerical input they want to average, and the length of the average.
+The length can be any numerical value with a time unit that adheres to the schema described in \cref{sec:schema-design:implementation:values}.
+
+Next, there is \texttt{crew\_triggers}.
+As mentioned in \cref{sec:schema-design:categorical:crew} crew triggers need to be defined before they can be used in conditions.
+For example, in \cref{lst:autopilot-map} we could check for \texttt{none}, \texttt{tack}, \texttt{jibe} and \texttt{land}.
+
+Last, the modes, as can be seen in \cref{lst:modes-map}, are the three mandatory state machines that all profile designers have to implement.
+This encompasses the initial \texttt{standby} mode, as well as \acs{POS} \texttt{upwind} and \texttt{downwind} modes.
+Finally, there is also an optional key for custom maneuvers.
+Each maneuver has a name given by its key, an optional description and a state machine like the modes.
+\\
+\begin{lstlisting}[label=lst:modes-map, caption=The three modes of the autopilot along with optional maneuvers.]
+{
+    "standby": { /* named states */ },
+    "upwind": [ /* unnamed states */ ],
+    "downwind": [ /* unnamed states */ ],
+    "maneuvers": {
+        "my_maneuver": {
+            "description": "a custom maneuver",
+            "states": { /* named states */ }
+        }
+    }
+}
+\end{lstlisting}
+
+\subsection{Top-Level Profile}
+\label{sec:schema-design:implementation:profile}
+\Cref{lst:profile-map} shows the top-level profile object.
+The first two of its keys are only relevant for humans, the profile \texttt{name} and the profile \texttt{description}.
+The remaining key is \texttt{autopilot}, which contains the autopilot configuration.
+Flyte needs to store data in the profile unrelated to the autopilot, such as the button mapping of the remote control.
+Separating the autopilot data into its own field lets the loader skip the rest of the file and load only the \texttt{autopilot} object.
+\\
+\begin{lstlisting}[label=lst:profile-map, caption=The top level object that defines a profile.]
+{
+	"name": "profile name",
+	"description": "an example profile", // optional
+	"autopilot": { /* ... */ }
+}
+\end{lstlisting}

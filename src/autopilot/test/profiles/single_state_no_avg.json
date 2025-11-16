@@ -1,0 +1,37 @@
+{
+    "$schema": "../schemas/profile.schema.json",
+    "name": "STABLE PITCH 120kg",
+    "description": "",
+
+    "autopilot": {
+        "modes": {
+            "standby": [
+                {
+                    "when": { "input": "boat_speed", "less_than": "3kn" },
+                    "outputs": [
+                        { "output": "foil_rake_windward", "value": 0 },
+                        { "output": "foil_rake_leeward", "value": 0 },
+                        { "output": "rudder_rake_windward", "value": 0 },
+                        { "output": "rudder_rake_leeward", "value": 0 }
+                    ]
+                }
+            ],
+            "upwind": [
+                { "when": { "input": "boat_speed", "less_than": "5kn" },
+                    "outputs": [
+                        { "output": "rudder_rake_windward", "value": -5 },
+                        { "output": "rudder_rake_leeward", "value": -5 }
+                    ]
+                }
+            ],
+            "downwind":  [
+                { "when": { "input": "boat_speed", "less_than": "5kn" },
+                    "outputs": [
+                        { "output": "rudder_rake_windward", "value": 1 }
+                    ]
+                }
+            ],
+            "maneuvers": { }
+        }
+    }
+}

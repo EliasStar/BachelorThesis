@@ -1,0 +1,246 @@
+\cleardoubleoddpage
+
+\chapter{Background}
+\label{sec:background}
+This chapter covers the technical foundation for our proposed autopilot.
+We first review the sailing concepts that govern the behavior of hydrofoil catamarans.
+Next, we explore velocity prediction programs, which are routinely used by competitive sailing teams and boat designers to quantify performance.
+Subsequently, Flyte is introduced both from a hardware and a software perspective.
+We then revisit finite state machine theory, specifically Moore machines and hierarchical state machines, which form the very core of our schema.
+Finally, there is a quick refresher on the data formats \acs{JSON} and \acs{CBOR} as well as \acs{JSON} schemas.
+
+
+
+\section{Sailing Theory}
+\label{sec:background:sailing}
+This section provides an introduction to sailing concepts and terms.
+We start with some fundamental terminology, after which we dive straight into the theory behind hydrofoil catamarans such as Flyte.
+Additionally, we look at common metrics used to measure the performance of sailboats.
+All key definitions written in bold are summarized in \cref{app:sailing-terms} for quick reference in later chapters.
+
+\subsection{Fundamental Terminology}
+\label{sec:background:sailing:terms}
+Sailors use special terms for orientation on a boat, as shown in \cref{fig:boat-diagram}.
+The front of the boat is called \textbf{bow}, while the back is the \textbf{stern}~\cite{bib:jobson2008sailing}.
+Accordingly, the right-hand side when looking from stern to bow is called \textbf{starboard} side, the opposite of which is the \textbf{port} side.
+Often more useful on a sailboat are terms for the sides relative to the wind.
+As such, the \textbf{windward} side is, as the name implies, the side of the boat that is facing the wind.
+It is also the side that receives the brunt of the wind pressure as it pushes against the sail and body of the boat.
+Complementarily, the \textbf{leeward} side is opposite to the windward side i.e., the side that is sheltered form the wind.
+
+Usually when sailing, a sailboat has six degrees of movement like any object in three-dimensional space.
+Three of which are particularly important for our autopilot.
+First, \textbf{pitch} is the rotation around the lateral (side-to-side) axis, or the bow-to-stern tilt of the boat~\cite{bib:taimuri2020a6dof}.
+This can for example, be caused by the crew shifting their weight forwards or backwards on the boat.
+Next, \textbf{roll} is the rotation around the longitudinal (front-to-back) axis i.e., the side-to-side tilting of the boat.
+This can be caused by many factors, for example by the wind exerting pressure on the sail thus tilting the boat.
+Lastly, \textbf{heave} is the vertical displacement of the center of the boat relative to the water surface, so its up and down movement.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{images/boat_diagram.pdf}
+    \caption{Sketch of hydrofoil catamaran with sailing terms.}
+    \label{fig:boat-diagram}
+\end{figure}
+
+In addition, sailors classify boat motion relative to the wind using different \acf{POS}.
+When sailing \textbf{upwind}, the boat moves against the direction of the wind~\cite{bib:jobson2008sailing}.
+Since a sailboat cannot sail directly into the wind, this requires a zigzag course.
+Conversely, sailing \textbf{downwind} means moving with the wind coming from behind the boat.
+To change direction during a \acs{POS}, sailors perform maneuvers.
+A \textbf{tack} occurs when the bow of the boat passes through the wind, typically used while sailing upwind.
+Similarly, a \textbf{jibe} results in the stern passing through the wind, typically while sailing downwind.
+\Cref{fig:boat-course} shows an example of a typical path traces by a sailboat.
+
+\begin{figure}[b!]
+    \centering
+    \includegraphics[width=0.65\linewidth]{images/boat_course.pdf}
+    \caption{Sketch of typical sailing routes for both \acs{POS}.}
+    \label{fig:boat-course}
+\end{figure}
+
+\subsection{Hydrofoil Catamaran}
+\label{sec:background:sailing:hydrocat}
+While our autopilot can theoretically be adapted to any kind of boat, Flyte is a hydrofoil catamaran.
+As such, we look at specific terms for this kind of boat.
+A hydrofoil catamaran consists of two parallel hulls, each carrying a \textbf{foil} and a \textbf{rudder}~\cite{bib:bague2021dynamic}.
+This can also be seen sketched in \cref{fig:boat-diagram} as well as in \cref{fig:hydrofoil-rakes} which shows it on the Flyte catamaran.
+The foils can be thought of as underwater wings mounted on struts beneath the hull used to generate lift.
+While the rudders are primarily used for steering, they also have a horizontal wing similar to foils.
+The angle of attack of both foils and rudders relative to the boat's longitudinal axis is called \textbf{rake}.
+\\
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{images/hydrofoil_rakes.png}
+    \caption{Foil and rudder rakes on the Flyte catamaran~\cite{bib:flyte2025}.}
+    \label{fig:hydrofoil-rakes}
+\end{figure}
+
+In general, the lift generated is mainly affected by rake angle and boat speed.
+Once the boat reaches a certain speed, its foils and rudder provide enough lift to raise one or both hulls out of the water~\cite{bib:bague2021dynamic}.
+With the hulls out of the water, the boat experiences much less friction drag and can achieve even higher speeds.
+We use \textbf{H0}, \textbf{H1} and \textbf{H2} to denote the number of hulls that are above the water line, as shown in \cref{fig:boat-hulls}.
+
+\begin{figure}[b]
+    \centering
+    \includegraphics[width=\linewidth]{images/boat_hulls.pdf}
+    \caption{Sketch of the three flight modes of a foiling catamaran.}
+    \label{fig:boat-hulls}
+\end{figure}
+
+The crew can adjust the rakes to achieve an increase or decrease in lift based on certain circumstances~\cite{bib:bague2021dynamic}.
+For example, one generally wants to raise the hulls higher and reduce drag when winds are sufficient and the boat's speed is high enough.
+Nevertheless, in certain situations it can be advantageous to decrease the lift or even generate negative lift also known as downforce.
+This may be done to provide a safety buffer in gusty conditions, or when the boat is maneuvering.
+It also helps with stability during initial acceleration, or when winds are not strong enough for the boat to be stable in the air.
+
+Because the two foils are on opposite sides of the centerline, asymmetries in rake can be used to counteract side-forces created by the wind~\cite{bib:patterson2022development}.
+A common strategy is to increase the rake on the leeward foil to generate more lift on it, while slightly reducing the rake on the windward foil.
+This puts the boat in a more neutral position when the wind is pressing against the sail, thus minimizing roll and allowing for greater speeds before tipping over.
+The process of setting or fine-tuning the adjustable aspects of the boat like the rakes is called \textbf{trimming}.
+
+\subsection{Metrics}
+\label{sec:background:sailing:metrics}
+Sailors use a variety of metrics to gauge the performance in races.
+We look at two of these metrics, which can also be used to evaluate and improve state machine configurations.
+
+\textbf{\acf{SOG}} is the most commonly reported performance metric in sailing, especially in races~\cite{bib:rousmaniere2014annapolis}.
+It measures the actual velocity of the boat relative to the Earth's surface, independent of current, wind direction, or course.
+This is an essential metric that a sailor, and thus also the autopilot, uses for decision-making on the water.
+\acs{SOG} is usually obtained from GPS instruments and is expressed in knots.
+However, unlike motor-driven vehicles, sailboats cannot always travel directly toward their target.
+In particular, sailing upwind requires a zigzag course, which means that not all measured \acs{SOG} contributes to progress in the desired direction.
+
+To account for this, sailors use \textbf{\acf{VMG}}~\cite{bib:rousmaniere2014annapolis}.
+\acs{VMG} can be thought of as the \enquote{effective speed} towards a target, since it measures only the component of \acs{SOG} that is aligned with the target direction.
+Formally, \acs{VMG} is given by:
+$$
+    \text{\acs{VMG}} = \text{\acs{SOG}} \cdot \cos(\theta)
+$$
+$\theta$ is hereby the angle between the boat's heading and the desired course direction.
+Maximizing \acs{VMG} is more important than maximizing raw \acs{SOG}, since higher \acs{SOG} at the wrong angle may result in slower overall progress towards the mark.
+This trade-off between boat speed and course angle is central to sailing strategy and boat handling.
+
+
+
+\section{Velocity Prediction Program}
+\label{sec:background:vpp}
+Creating optimal state machine configurations can be difficult.
+Therefore, another design aid, besides performance metrics, is \acs{VPP} models.
+A \acf{VPP} is a computational tool used to estimate the performance of a sailboat under varying conditions.~\cite{bib:graf2020vpp}
+Given a set of boat-specific parameters and environmental inputs such as wind speed and wind angle, the \acs{VPP} calculates the equilibrium of aerodynamic and hydrodynamic forces acting on the boat.
+From this equilibrium, it predicts quantities such as \acs{SOG}, \acs{VMG}, and optimal trimming parameters.
+
+In practice, the \acs{VPP} evaluates different configurations of sails, foils, and rudders across a wide range of sailing scenarios~\cite{bib:graf2020vpp}.
+For hydrofoil catamarans such as Flyte, the most relevant trimming parameters are the foil rake and rudder rake.
+By systematically varying these, the program identifies the rake settings that maximize performance for a given \acs{POS} and wind condition.
+Based on the aforementioned calculations, it outputs the combination of rakes that yields the best balance between stability and speed.
+In addition, the \acs{VPP} provides both predicted \acs{SOG} and corresponding \acs{VMG}, which are essential for comparing different strategies.
+
+For the purposes of this work, we used a \acs{VPP} developed by D3 Applied Technologies, which helped us design example configurations for testing purposes.
+It served as a reference to better understand how trimming affects the flight dynamics of Flyte.
+We used it to derive sensible input ranges, states and outputs for our example and test configurations.
+An example output from the \acs{VPP} for Flyte is shown in \cref{fig:vpp-diagram}.
+
+\begin{figure}[b!]
+    \centering
+    \includegraphics[width=\linewidth]{images/vpp_diagram.pdf}
+    \caption{Example polar diagram generated from \acs{VPP} for Flyte.}
+    \label{fig:vpp-diagram}
+\end{figure}
+
+
+
+\section{Flyte Hardware and Software}
+\label{sec:background:flyte}
+In this section we introduce Flyte, which is the boat and overall system for which our autopilot was first designed.
+Unlike other commercially available hydrofoil catamarans, Flyte is fitted with an onboard computer, sensors and actuators.
+As such, other boats need to be equipped with similar components.
+We begin by describing the hardware it is running on, the sensors and actuators.
+After covering the physical components, we turn to its software stack.
+
+\subsection{Hardware}
+\label{sec:background:flyte:hardware}
+The electronic hardware consists, on the one hand, of four actuators, one for each foil and rudder.
+Each motor adjusts the rake of its foil, allowing sailors to trim them without having to touch them.
+This can make trimming easier while sailing, since the crew no longer needs to move around the boat, or divert their focus from steering and managing the sails to adjust the trim manually.
+
+On the other hand, Flyte also has many on-board sensors it gathers data from.
+For example an anemometer, which can measure both wind speed and direction.
+There is also an accelerometer, gyrometer and compass used for orientation.
+For positioning and velocity measurement it uses a \acf{GPS} chip.
+Lastly, there is a radar sensor which measures the distance to the water surface.
+
+All of these components are controlled by a microcontroller from the ESP32 family made by Espressif.
+In particular, Flyte uses the ESP32-S3, a high-performance microcontroller~\cite{bib:espressifs3}.
+The \acf{CPU} is a dual-core XTensa LX7 running at 240~MHz with 512~KB of \acf{RAM}.
+Additionally, it has integrated 2.4~GHz Wi-Fi and Bluetooth~5.
+
+Furthermore, Flyte provides a display, which is mounted on the mast of the boat, and two Bluetooth remote controls.
+The remotes can be used for actions such as setting the rudder and foil rakes manually, and controlling the display.
+\Cref{fig:flyte-hardware} shows the electronics kit that every Flyte boat has built in.\\
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{images/flyte_hardware.png}
+    \caption{Photo of Flyte hardware consisting of motors, sensors, microcontroller boards and remotes.}
+    \label{fig:flyte-hardware}
+\end{figure}
+
+\subsection{Software}
+\label{sec:background:flyte:software}
+As with any firmware for ESP32 chips, the Flyte software uses the \acf{ESP-IDF}~\cite{bib:espidf}.
+\acs{ESP-IDF} is the official development framework by Espressif for ESP32 microcontrollers.
+It is build on top of FreeRTOS, a real-time operating system kernel.
+\acs{ESP-IDF} provides a complete set of tools, libraries, and \acfp{API} for building and managing embedded applications in C or C++.
+Because the platform itself is mature, applications built with it tend to remain stable and reliable.
+
+Flyte leverages this framework to perform a wide range of functions on its microcontrollers.
+It collects and aggregates data from all onboard sensors, and derives additional metrics by combining information from multiple sensors.
+This data will be used as inputs for our configurable state machine.
+The system also controls the motors, which can be done with Bluetooth-connected remotes.
+Additionally, it provides a web-based \acf{GUI} that allows sailors to configure and interact with the software.
+
+
+
+\section{Finite State Machines}
+\label{sec:background:fsm}
+As mentioned in \cref{sec:introduction:objectives}, we use state machines to model the behavior of our autopilot.
+A \acf{FSM} is an abstract machine that allows for step-by-step execution sequences~\cite{bib:wang2016handbook}.
+They can be in exactly one of a finite number of \textit{states} at a given time.
+\textit{Transitions} are changes from one state to another state, and may occur in response to some \textit{inputs}.
+More generally, \acsp{FSM} are defined by a list of its states including an initial state, transitions, and the inputs that trigger each transition.
+There are two types of \acsp{FSM}, deterministic and non-deterministic.
+In this paper we will only be concerned with deterministic \acsp{FSM}.
+This means that, given the same inputs, the same transitions will be taken.
+However, it is interesting to note that one can always construct a deterministic \acs{FSM} from a non-deterministic one.
+
+\subsection{Moore Machines}
+\label{sec:background:fsm:moore}
+\acsp{FSM} can have outputs, but there are two ways of defining them~\cite{bib:wang2016handbook}.
+A Moore machine, named after its inventor Edward Moore, is a \acs{FSM} machine where the outputs depend on only on the current state.
+In contrast, a Mealy machine, equally named after its creator George Mealy, generates outputs based on the current state as well as the current input.
+Even though they differ both are equally expressive.
+Our autopilot is governed by a Moore machine, as the outputs are based on the active \enquote{sailing state} rather than current sensor data.
+Similarly, they are easier to define (regarding the schema) and reason about.
+
+\subsection{Hierarchical State Machines}
+\label{sec:background:fsm:hierarchical}
+Standard \acsp{FSM} can become unwieldy as the number of states and transitions grows, a problem known as state explosion~\cite{bib:harel1987statecharts}.
+\acfp{HSM}, also known as Statecharts, address this by introducing structure and depth.
+In an \acs{HSM}, a state can be either a basic state or a superstate, which contains its own nested \acs{FSM}.
+This allows complex behaviors to be grouped and abstracted away.
+
+The core principle of an \acs{HSM} is that if a system is in a superstate, it must also be in exactly one of its substates~\cite{bib:harel1987statecharts}.
+When a superstate is entered, its internal \acs{FSM} is activated, starting from a designated initial substate.
+This hierarchical structure offers two main advantages.
+First, it greatly improves clarity and organization by allowing the system to be viewed at different levels of abstraction.
+Second, and more powerfully, it simplifies transition logic.
+A transition can originate from a superstate, which means it applies to all of its substates.
+This avoids the need to define the same transition from every single substate individually.
+
+In the context of our autopilot schema, this hierarchical structure is highly advantageous.
+It allows a user to group related sailing behaviors, for instance, various trimmings for a specific \acs{POS} into a single superstate.
+This approach simplifies the overall design by promoting modularity and reusability of behaviors.
+Crucially, it enables shared transitions, such as safety maneuvers or responses to sudden wind shifts, at the superstate level.
+These transitions are then implicitly inherited by all contained states, which drastically reduces configuration complexity and redundancy.

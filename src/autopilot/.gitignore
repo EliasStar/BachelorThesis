@@ -1,0 +1,13 @@
+# ESP-IDF
+build/
+managed_components
+sdkconfig
+sdkconfig.old
+dependencies.lock
+
+# VS Code
+.vscode/*
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace

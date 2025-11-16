@@ -1,0 +1,151 @@
+{
+    "is": {
+        "input": "point_of_sail",
+        "is": "upwind"
+    },
+
+    "is_not": {
+        "input": "point_of_sail",
+        "is_not": "upwind"
+    },
+
+    "less_than": {
+        "input": "heading",
+        "less_than": 180
+    },
+
+    "less_than_avg": {
+        "input": "heading_avg",
+        "less_than": 180
+    },
+
+    "greater_equals": {
+        "input": "heading",
+        "greater_equals": 180
+    },
+
+    "greater_equals_avg": {
+        "input": "heading_avg",
+        "greater_equals": 180
+    },
+
+    "between": {
+        "input": "heading",
+        "between": [ 90, 270 ]
+    },
+
+    "between_avg": {
+        "input": "heading_avg",
+        "between": [ 90, 270 ]
+    },
+
+    "and": {
+        "and": [
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            }
+        ]
+    },
+
+    "and_more": {
+        "and": [
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            }
+        ]
+    },
+
+    "or": {
+        "or": [
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            }
+        ]
+    },
+
+    "or_more": {
+        "or": [
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            },
+            {
+                "input": "heading_avg",
+                "less_than": 180
+            }
+        ]
+    },
+
+    "implicit_and": [
+        {
+            "input": "heading_avg",
+            "less_than": 180
+        },
+        {
+            "input": "heading_avg",
+            "less_than": 180
+        }
+    ],
+
+    "implicit_and_more": [
+        {
+            "input": "heading_avg",
+            "less_than": 180
+        },
+        {
+            "input": "heading_avg",
+            "less_than": 180
+        },
+        {
+            "input": "heading_avg",
+            "less_than": 180
+        },
+        {
+            "input": "heading_avg",
+            "less_than": 180
+        },
+        {
+            "input": "heading_avg",
+            "less_than": 180
+        }
+    ]
+}

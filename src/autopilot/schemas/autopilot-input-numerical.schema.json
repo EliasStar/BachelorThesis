@@ -1,0 +1,26 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://flyte.cat/schemas/input",
+    "title": "Flyte Autopilot Numerical Input",
+    "description": "Defines an input that returns numbers for the Flyte autopilot.",
+
+    "type": "string",
+    "enum": [
+        "heading",
+        "boat_speed",
+
+        "course_over_ground",
+        "speed_over_ground",
+
+        "apparent_wind_angle",
+        "apparent_wind_speed",
+
+        "true_wind_angle",
+        "true_wind_speed",
+
+        "pitch",
+        "roll",
+
+        "mast_angle"
+    ]
+}

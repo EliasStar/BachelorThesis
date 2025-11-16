@@ -1,0 +1,19 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Attach",
+            "type": "gdbtarget",
+            "request": "attach",
+            "initCommands": [
+                "source ${workspaceFolder}/.gdbinit"
+            ]
+        },
+        {
+            "name": "Launch",
+            "type": "espidf",
+            "request": "launch",
+            "gdbinitFile": "${workspaceFolder}/.gdbinit"
+        }
+    ]
+}

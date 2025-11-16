@@ -1,0 +1,17 @@
+FROM espressif/idf:release-v5.5
+
+RUN apt-get install -y libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+RUN python $IDF_PATH/tools/idf_tools.py install qemu-xtensa qemu-riscv32
+
+RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
+    && apt-get install -y nodejs
+
+RUN echo '. $IDF_PATH/export.sh' >> ~/.bashrc
+
+ENV IDF_GIT_SAFE_DIR="/autopilot"
+
+VOLUME /autopilot /autopilot/build /autopilot/managed_components
+WORKDIR /autopilot
+
+ENTRYPOINT ["/opt/esp/entrypoint.sh", "idf.py"]
+CMD ["qemu", "monitor"]

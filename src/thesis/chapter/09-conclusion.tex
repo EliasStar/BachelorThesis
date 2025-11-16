@@ -1,0 +1,29 @@
+\cleardoubleoddpage
+
+\chapter{Conclusion}
+\label{sec:conclusion}
+In this thesis, a schema, loader and runtime were developed as part of an autopilot system for hydrofoiling sailboats.
+The autopilot is completely decoupled from the boat's hardware, and can be adapted to different boats with minimal changes.
+The interfaces \lst{InputManager} and \lst{OutputManager} give the external boat system complete control over how inputs and outputs are produced and consumed.
+
+As covered in \cref{sec:schema-design}, the controller is designed to be highly configurable, allowing sailors to define their own (hierarchical) state machines through a \acs{JSON} file.
+In \cref{sec:implementation:loader} we demonstrated how the loader generates an in-memory autopilot configuration from this profile.
+All \acsp{HSM} are flattened in the process.
+The runtime, described in \cref{sec:implementation:runtime}, uses the generated configuration to execute the encoded state machines.
+Each tick, it checks all transitions and if one is applicable transitions to the target state and produces its outputs.
+
+Unit tests were created to verify the functionality of the loader and runtime, as covered in section \cref{sec:implementation:tests}.
+Furthermore, by evaluating the autopilot in a testing environment on the ESP32 in \cref{sec:usage-evaluation}, it was demonstrated to be capable of running in real time with low latency.
+Loading took between 7~ms and 131~ms depending on the profile size, whereas the median tick time was between 27~{\textmu}s and 37~{\textmu}s across all profile sizes.
+
+In \cref{sec:limitations} we remarked that more work could be done to optimize the loader to use less stack memory and output a more compact configuration.
+Solutions include using traditional for-loops instead of recursion, pruning unused states, consolidating duplicate transitions, and removing shadowed transitions.
+Additionally, we found that evaluation of conditions could be optimized, for example by removing redundant constructs such as duplicate subconditions or tautologies.
+The conditions could also be transformed into CNF during the loading phase, which would allow for a greater range of simplifications.
+We also looked at some possible runtime improvements.
+More specifically, the runtime currently exhibits quirks that can be confusing for future users, which we intend to change.
+
+Finally, we addressed some areas of improvement concerning our test suite, which we would like to expand to contain more test, and a larger variety of tests.
+Not only this, but we intend to validate the autopilot in realistic scenarios in the future.
+Currently, it is not yet embedded into the Flyte sailboat.
+Therefore, testing the system on water and in collaboration with sailors is desired.

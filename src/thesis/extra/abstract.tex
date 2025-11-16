@@ -1,0 +1,41 @@
+\cleardoubleoddpage
+
+\begin{abstract*}
+    During races, autopilots can aid sailors in performance optimization and strategic decision-making.
+    The lack of their configurability and adaptability restricts the full potential of these boats.
+    Additionally, there is currently no widely available autopilot for consumer-grade hydrofoil boats or catamarans.
+    Existing systems in professional competitions like the America's Cup are proprietary and limited to specific boats.
+    We therefore aim to create the first accessible autopilot, that can be adapted to different boats, sailors, and skill levels.
+
+    With enough sensors on the boat, it is possible to model the process of sailing.
+    One can derive the current sailing phase from the sensor data, and control actuators, for example the rudder, based on this phase.
+    As such, state machines lend themselves particularly well to this control scheme.
+    We built our autopilot by first designing a schema for a configurable state machine.
+    Then, we implemented a loader for schema-compliant state machine configurations, and a runtime that consumes sensor inputs and produces outputs for actuators according to the configuration.
+
+    The outcome of this document is a scalable and adaptable autopilot system that is easily expandable, and applicable to various sailing vessels.
+    This benefits both professional and recreational sailors.
+    By making autopilots more accessible and configurable, we enable more sailors (and boat manufacturers) to use modern methods for enhancing a boat's performance.
+\end{abstract*}
+
+\cleardoubleoddpage
+
+\begin{otherlanguage}{ngerman}
+    \begin{abstract*}
+        Bei Regatten können Autopiloten die Segler bei der Leistungsoptimierung und bei strategischen Entscheidungen unterstützen.
+        Die fehlende Konfigurierbarkeit und Anpassungsfähigkeit dieser Systeme schränkt jedoch das volle Potenzial der Boote ein.
+        Zudem gibt es derzeit keinen breit verfügbaren Autopiloten für Hydrofoil-Boote oder Katamarane im Endverbraucherbereich.
+        Bestehende Systeme aus professionellen Wettbewerben wie dem America's Cup sind proprietär und nur auf bestimmte Boote zugeschnitten.
+        Unser Ziel ist es daher, den ersten zugänglichen Autopiloten zu entwickeln, der sich an unterschiedliche Boote, Segler und Erfahrungsstufen anpassen lässt.
+
+        Mit einer ausreichenden Anzahl an Sensoren an Bord ist es möglich, den Segelvorgang zu modellieren.
+        Aus den Sensordaten lässt sich die aktuelle Segelphase ableiten, um auf dieser Basis Aktoren, wie zum Beispiel das Ruder, zu steuern.
+        Für eine solche Steuerung eignen sich Zustandsautomaten besonders gut.
+        Wir haben unseren Autopiloten entwickelt, indem wir zunächst ein Schema für einen konfigurierbaren Zustandsautomaten entworfen haben.
+        Anschließend implementierten wir einen Lader für schemakonforme Konfigurationen und eine Laufzeitumgebung, welche die Sensoreingaben verarbeitet und entsprechend der Konfiguration die Aktoren ansteuert.
+
+        Das Ergebnis dieser Arbeit ist ein skalierbares und anpassungsfähiges Autopilotensystem, das einfach erweiterbar und auf verschiedenste Segelboote anwendbar ist.
+        Davon profitieren sowohl Profisegler als auch Freizeitsegler.
+        Indem wir Autopiloten zugänglicher und konfigurierbarer machen, ermöglichen wir es mehr Seglern (und Bootsherstellern), moderne Methoden zur Leistungssteigerung eines Bootes zu nutzen.
+    \end{abstract*}
+\end{otherlanguage}

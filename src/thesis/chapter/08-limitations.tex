@@ -1,0 +1,231 @@
+\cleardoubleoddpage
+
+\chapter{Limitations and Future Work}
+\label{sec:limitations}
+In this chapter we critically assess our work and provide possible solutions for its weak points.
+First we concern ourselves with potential improvements in the implementation.
+Because one of the objectives is to make the autopilot as efficient as possible, we look at some optimization opportunities we have not yet taken advantage of.
+Next, we tackle the problem of validating whether the autopilot actually delivers what it is intended to do, namely helping sailors in practice out on the water.
+This also leads us to open questions, that came up during development, for which we do not yet have final answers.
+However, we elaborate on possible approaches to solve these question hereafter.
+Finally, we also write about the future for this project and which next steps the development is going to take.
+
+
+
+\section{Technical Improvements}
+\label{sec:limitations:improvements}
+There are still several improvements we intend to add to the source code.
+The biggest one is optimizing the loader to use less stack memory and output a more compact config.
+Additionally, we want to revisit how conditions are loaded, stored and evaluated to improve performance and memory consumption.
+We also want to adjust the runtime to remove minor inconsistencies in how it handles external transitions.
+Lastly, we want to extend the unit test coverage with more and different kind of tests.
+
+\subsection{Loader Optimization}
+\label{sec:limitations:improvements:loader}
+We mentioned in \cref{sec:implementation:loader} that the loader is implemented using recursion.
+This is a very natural approach to handle the tree structure of the profile.
+However, depending on how deep the states are nested, the recursion can consume a lot of stack space.
+Because all temporary variables used during loading (e.g., fixup lists, maps) as well as the overhead necessary for function calls in general are stored there.
+In embedded programming \acs{RAM} can be a limiting factor, because there are often only a few hundred kilobytes available, like on the ESP32.
+This \acs{RAM} has to be shared between the stacks for each thread and the heap necessary for dynamic allocations.
+A more efficient approach would be to keep the temporary data on the heap and implement the loader using a traditional loop.
+This would remove the memory and performance overhead of the function calls.
+Nonetheless, for reasons elaborated in \cref{sec:limitations:integration} we are probably not going to implement this optimization.
+
+In contrast, an optimization we are definitely going to implement has to do with the loader output.
+At this point in time the loader is not minimizing the size of the configuration at all.
+We thought of at least three possible cases that can be improved by removing unnecessary or redundant data in the configuration.
+
+First, the loader should prune unused states.
+On the one hand, the input profile may already contain an unused state, because there are no transitions targeting it.
+On the other hand, such a state may be created by the loader due to flattening or other (following) optimizations.
+
+Second, the loader should consolidate duplicate transitions.
+If two transitions target the same state and have identical conditions, we only need to save one of them and reuse its ID in the transition list.
+Similar to unused states, such transitions can directly come from the input profile itself.
+However, the current loader implementation also generates numerous identical transitions during flattening.
+
+Third, transitions can shadow other transitions.
+The same is true for unnamed states shadowing other unnamed states.
+This is because transitions and unnamed states have built-in priority stemming from their definition order.
+If the condition of a transition / unnamed state is broader than the condition of another defined after, then the latter can be removed.
+
+Additionally, there are also some loader improvements regarding conditions, but we explain these separately in the next \cref{sec:limitations:improvements:conditions}, because they are more complex and also require changes to the config model and runtime.
+
+\subsection{Evaluating Conditions}
+\label{sec:limitations:improvements:conditions}
+Currently, conditions are stored and evaluated recursively as explained in \cref{sec:implementation:config:condition} and \cref{sec:implementation:runtime:condition}.
+While the recursive approach allows for arbitrarily nested conditions, it also introduces several drawbacks.
+Similar to the loader, as mentioned in the previous \cref{sec:limitations:improvements:loader}, recursive evaluation incurs function call overhead and increases stack usage proportionally to the depth of nesting.
+In addition, resulting from the recursive nature of the data structure itself, many small heap allocations are performed, which increases heap fragmentation.
+The evaluation process is also cache-unfriendly due to pointer chasing, as operands are scattered across multiple allocations.
+
+Another limitation of the current approach is the absence of any form of logical simplification or redundancy elimination at load time.
+Redundant constructs such as duplicate subconditions, tautologies (e.g., $[\acs{SOG} \lt 5\text{kn}]\ \text{OR}\ [\acs{SOG} \ge 5\text{kn}]$) or contradictions (e.g., $[\acs{SOG} \lt 5\text{kn}]\ \text{AND}\ [\acs{SOG} \ge 5\text{kn}]$) are stored and evaluated in full.
+Similarly, subsumed branches for example, in the form of $X\ \text{AND}\ [X\ \text{OR}\ Y]$ or subsumed relationships like $[\acs{SOG} \lt 3\text{kn}]\ \text{AND}\ [\acs{SOG} \lt 5\text{kn}]$ can be simplified.
+Additionally, identical subtrees are not shared in memory and may be recomputed multiple times.
+As a result, the evaluation tree can be both unnecessarily large and inefficient.
+
+A promising avenue for improvement is to transform formulas into \acf{CNF} during the loading phase.
+Since the condition language is essentially propositional logic over atomic predicates, this transformation is always possible~\cite{bib:heuele2010clause}.
+Once in CNF, a range of classical simplifications can be applied efficiently, including duplicate literal removal, tautology elimination, clause deduplication, and subsumption checking.
+The resulting condition can then be stored as a flat, non-recursive data structure in the form of a list of unique atomic predicates together with a table encoding clauses and literals.
+
+This non-recursive representation offers several benefits.
+First, it reduces memory overhead by eliminating the tree like structure and the many small \lst{std::vector} allocations by storing all operands contiguously.
+Second, it enables faster evaluation with short-circuiting in a simple iterative loop, avoiding the overhead of recursive calls.
+Third, it supports memoization: each atomic predicate can be evaluated only once per tick, after which the result can be reused across all conditions and transitions.
+Ultimately, the goal is to shift as much optimization as possible to load time, thereby minimizing the runtime burden of condition evaluation.
+
+\subsection{Runtime Behavior}
+\label{sec:limitations:improvements:runtime}
+Because of the way we implemented the runtime, there are some quirks regarding its behavior.
+Number one, the outputs of the first state (index zero) in the states list of each state machine are ignored at the beginning.
+Specifically, when the \lst{StateMachineRuntime} gets initialized with a \lst{StateMachineDefinition} the first outputs are ignored.
+Upon calling \lst{StateMachineRuntime::tick()} only the outputs of the next states are being sent to the \lst{OutputManager} if the runtime took a transition.
+
+Number two, transitions between modes excluding maneuvers appear to skip the first state of each state machine.
+This is caused by the fact that the \lst{AutopilotRuntime} checks whether the \acs{POS} has changed, switching out the state machine before calling \lst{StateMachineRuntime::tick()}.
+Thus, if the \acs{POS} changed for example, from \texttt{upwind} to \texttt{downwind}, the runtime switches to the \texttt{downwind} state machine and ticks it, transitioning it out of the first state.
+Comparatively, when the runtime takes an external transition to a maneuver, it switches the state machine and then waits for the next tick before advancing the maneuver state machine.
+
+Both of these quirks are not considered bugs, because we never specified a particular execution behavior for the state machine.
+However, this behavior may confuse future contributors, profile designers or third-party boat manufactures using the autopilot or looking at execution traces.
+As a result, we intend to change this behavior by setting the outputs from the first state and making all external transitions go to said state.
+
+\subsection{Test Coverage}
+\label{sec:limitations:improvements:tests}
+We test for correct behavior with pretty much all atomic configuration parts and also a good amount of compound structures.
+For example, we check all condition types and their condition data on their own (atomic), but also within a state definition (compound).
+However, there is still room for improvement.
+For one, we could add more test cases pertaining to different nestings of named and unnamed states, to make sure we cover all edge cases.
+
+Although, a much bigger group of tests we have yet to tap into is negative tests.
+Negative tests also known as failure testing checks the error paths of an application~\cite{bib:osherove2013art}.
+The goal is to show that the code under test can handle improper inputs and produce correct according errors.
+Because we already implemented our error handling with this in mind we are in a unique position to fully test all error paths.
+
+This also leads use to another category of tests we have not used for now.
+So far, all implemented tests belong to black-box testing, because we are only testing for functionality~\cite{bib:nidhra2012black}.
+The opposite would be white-box testing, which checks the internal structures and workings of an application.
+To implement those tests, we would need to create access points for them to access internal data of the components.
+However, the codebase would benefit greatly from such tests for the loader and runtime classes, because they have particularly complex inner workings.
+The best example is the flattening procedure within the \lst{StateMachineLoader}, which converts the state hierarchy to a normal \acs{FSM}.
+
+
+
+\section{Validation}
+\label{sec:limitations:validation}
+In software engineering, verification is the process of checking whether software meets its specification~\cite{bib:bahill2005requirements}.
+In comparison, validation checks whether the software is fit for its intended purpose.
+As it currently stands, we can only \textit{verify} that the autopilot behaves according to the configuration it is given.
+We do this using tests as described in \cref{sec:implementation:tests}.
+\textit{Validating} whether the autopilot achieves what we require from it is more difficult.
+In \cref{sec:usage-evaluation} we were able to demonstrate how a sailor can create a profile to help them with a sailing goal.
+We also showed how a developer can integrate the autopilot into their boat.
+However, the more important question is whether the autopilot delivers real benefits on the water.
+
+We ultimately want to evaluate the autopilot from the sailor's point of view.
+More specifically, we would like to gather their feedback and assess how it affects their sailing experience.
+For example, we could look at the metrics that Flyte gathers while sailing, with and without the autopilot.
+Relevant metrics could include average boat speed (compared to wind speed), or time spent in H2.
+Additionally, one could look at more abstract metrics.
+These include the completion time of a specific course/track on water, or speed and stability while tacking and jibing.
+By doing so, we can determine whether the system actually improves the sailing experience and reduces the trimming workload.
+
+Equally important is verifying the functional correctness of the system again, but with organic inputs from the Flyte system.
+By logging its outputs alongside sensor data, we can verify that state transitions occur as expected under real sailing conditions.
+This would allow us to check whether any actions deviate from the sailor's intentions after each sailing session.
+Together, these evaluations would allow us to judge the autopilot from both a functional and a human-centric perspective.
+
+
+
+\section{Open Questions}
+\label{sec:limitations:questions}
+There still remain some questions for which we do not have final solutions.
+These questions came up either during or after implementation work.
+We outline potential solutions in the following sections, along with their issues.
+
+\subsection{Hysteresis}
+\label{sec:limitations:questions:hysteresis}
+A big problem for the autopilot and control systems like it is a sort of erratic, "flip-flopping" behavior at the output~\cite{bib:panvan2023improved}.
+In our case this can be caused by a simple bidirectional transition which compares an input to a certain threshold.
+For example, two unnamed states compare the boat speed to five knots, the first being active if it is less than and the second if it is greater or equal.
+If the input value now hovers very close to the five knots, sometimes being slightly above and other times slightly below, the state machine will constantly transition ("flip-flop") between the two states.
+
+A common way to solve this is by making the system hysteretic~\cite{bib:hassani2014survey}.
+Hysteresis means that the state of a system is not only dependent on its current inputs, but also on its history.
+For example, this can be achieved by having a lower and a higher threshold, where the lower threshold is used if the input is falling and the higher input is used when the input is rising.
+
+Named states with explicit transitions can be implemented just like this, with two different thresholds for the two transitions.
+For unnamed states we can achieve something similar by leaving gaps between the \texttt{when} conditions (e.g., less than 4.5kn and greater equal 5.5kn).
+However, this creates the problem we were not able to solve.
+While the input is right in that gap, the autopilot will not transition to any unnamed state, resulting in unintended behavior.
+
+This also ties into the bigger question regarding sound profile design, which we tackle next in \cref{sec:limitations:questions:profiles}.
+
+\subsection{Designing Profiles}
+\label{sec:limitations:questions:profiles}
+An important aspect regarding the final usability of this project is how easy it is to design safe, correct and working profiles.
+Several questions remain regarding how to ensure that profiles are not only functional but also robust to unexpected real-world situations.
+One of many risks is that the state machine becomes stuck in a state, because the predefined transitions do not account for one particular circumstance.
+
+Related to this is the need for understanding which patterns in a profile are safe and should be encouraged, and which ones should be explicitly avoided due to poor fault tolerance.
+An example for a good design pattern is a layer of unnamed states that partition the range of one input perfectly, so that there is always a defined state for an arbitrary input value.
+The corresponding antipattern would then be the gaps mentioned \cref{sec:limitations:questions:hysteresis}, which is why we do not consider this a proper, good solution.
+
+Our initial direction for mitigating this challenge includes a \acs{GUI} for profile creation.
+This \acs{GUI} uses known-good patterns that can be combined and parameterized, reducing the likelihood of unsafe or inconsistent specifications.
+Additionally, the development of linters or validators that can detect common pitfalls at the loading stage may help catch design errors early.
+However, these solutions are preliminary and do not yet address the broader problem.
+
+\subsection{Optimal Schema}
+\label{sec:limitations:questions:schema}
+One design decision we made is separating the autopilot behavior into different modes (i.e., \texttt{standby}, \texttt{upwind}, \texttt{downwind}, \texttt{maneuvers}).
+We explain why we chose to do it this way in \cref{sec:schema-design}.
+Nevertheless, we revisited this topic after implementation and question whether this was the optimal decision.
+
+For the initial implementation we deliberately only considered upwind and downwind \acs{POS}.
+Although, it was clear that there will be more added eventually (e.g., \texttt{reach}, \texttt{head to wind}).
+Adding all new \acs{POS}, similar to \texttt{upwind} and \texttt{downwind}, as mandatory modes is in our opinion not the best idea.
+On the one hand, it expands and clutters the profile significantly, which makes it harder to read and reason about.
+On the other hand, unlike \texttt{upwind} and \texttt{downwind}, not every sailor or every profile needs those other \acs{POS}.
+
+We thought of two solutions for this problem.
+The first option would be to remove fixed modes entirely.
+Instead, a profile is just a single big state machine, that if required, manually differentiates between modes.
+This has a few advantages.
+Obviously the profile designer gets the freedom to choose which modes are required for his goal.
+Additionally, profiles could implement more complex transitions between modes.
+The major disadvantage is that profiles would get bigger, complexer and even less readable compared to if we just add all \acs{POS} as modes.
+
+The second and more likely option is to make the new \acs{POS} optional and handle their absence accordingly.
+For one, we can just disable the detection of undefined modes.
+Alternatively, we can also define a mapping between the modes.
+Meaning that, if one is missing, like \texttt{head to wind}, we activate the next best one, in this case \texttt{upwind}.
+Compared to the first option, this needs overall less changes to the source code and is backwards compatible with older profiles.
+Which option we are going to take, has not been decided yet.
+
+
+
+\section{Integration into Flyte}
+\label{sec:limitations:integration}
+The immediate future of this project is already planned out.
+Our main objective is going to be embedding it into the Flyte software for the first time and evaluating it on the water.
+Although we designed for simple integration, there is still going to be a need for small changes to the codebase.
+
+For example, as already mentioned in \cref{sec:limitations:questions:schema} there are going to be a number of new \acs{POS}.
+This was anticipated and requires changes in the \lst{AutopilotRuntime}.
+It also ties into the greater question of how we are going to handle \acs{POS} going forward.
+There are also going to be more categorical inputs, necessitating additions to \lst{InputOutputParser}, \lst{ValueParser} and \lst{ConditionLoader}.
+Overall these changes are trivial to implement, because we already designed the classes with this in mind.
+
+A more substantial change in the long term is going to be port of the loader to JavaScript.
+This has been decided upon because of severe processing constraints on the chip responsible for storing and loading the profiles.
+Flyte already provides a web interface for metrics, settings, and uploading profiles.
+The plan is to load the profile in the browser and store the flattened configuration using \acs{CBOR}.
+This takes the burden away from the ESP32.
+Coincidentally, it also simplifies the process of implementing the optimizations mentioned in \cref{sec:limitations:improvements:loader}, because we can directly work with the \acs{JSON} profile in JavaScript.
+
+After that, the next step will be implementing a \acs{GUI} to simplify the process of creating profiles for non-technical users.
+We already wrote in \cref{sec:limitations:questions:profiles} that this is for now the approach we take to make sure profiles are sound and safe to use.
